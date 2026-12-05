@@ -1,0 +1,1786 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#00274E" />
+  <meta name="description" content="GlucoFit · Herramienta educativa DT1 y coaching fitness. No sustituye el criterio de tu médico o endocrinólogo." />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <title>GlucoFit · DT1 Coaching</title>
+
+  <!-- Tailwind + forms -->
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            'warning': '#B45309','on-warning':'#FFFFFF','warning-container':'#FEF3C7','on-warning-container':'#78350F',
+            'light-primary':'#00274E','light-on-primary':'#FFFFFF','light-primary-container':'#0F3D6E','light-on-primary-container':'#84A9E0',
+            'light-secondary':'#006A63','light-on-secondary':'#FFFFFF','light-secondary-container':'#99EFE5','light-on-secondary-container':'#006F67',
+            'light-tertiary':'#411D00','light-on-tertiary':'#FFFFFF','light-tertiary-container':'#612F00','light-on-tertiary-container':'#E09760',
+            'light-error':'#BA1A1A','light-on-error':'#FFFFFF','light-error-container':'#FFDAD6','light-on-error-container':'#93000A',
+            'light-background':'#F9F9FE','light-on-background':'#1A1C1F','light-surface':'#F9F9FE','light-surface-dim':'#DAD9DE',
+            'light-surface-bright':'#F9F9FE','light-surface-container-lowest':'#FFFFFF','light-surface-container-low':'#F4F3F8',
+            'light-surface-container':'#EEEDF2','light-surface-container-high':'#E8E8EC','light-surface-container-highest':'#E2E2E7',
+            'light-on-surface':'#1A1C1F','light-surface-variant':'#DFE2ED','light-on-surface-variant':'#43474F',
+            'light-outline':'#737780','light-outline-variant':'#C3C6D0','light-inverse-surface':'#2F3034','light-inverse-on-surface':'#F1F0F5',
+            'light-inverse-primary':'#A5C8FF','light-shadow':'#000000','light-scrim':'#000000',
+            'dark-primary':'#A5C8FF','dark-on-primary':'#00315E','dark-primary-container':'#0F3D6E','dark-on-primary-container':'#84A9E0',
+            'dark-secondary':'#80D5CB','dark-on-secondary':'#003733','dark-secondary-container':'#007068','dark-on-secondary-container':'#9AF0E5',
+            'dark-tertiary':'#FFB783','dark-on-tertiary':'#4F2500','dark-tertiary-container':'#612F00','dark-on-tertiary-container':'#E09760',
+            'dark-error':'#FFB4AB','dark-on-error':'#690005','dark-error-container':'#93000A','dark-on-error-container':'#FFDAD6',
+            'dark-background':'#121317','dark-on-background':'#E2E2E7','dark-surface':'#121317','dark-surface-dim':'#121317',
+            'dark-surface-bright':'#38393D','dark-surface-container-lowest':'#0C0E12','dark-surface-container-low':'#1A1C1F',
+            'dark-surface-container':'#1E2023','dark-surface-container-high':'#282A2E','dark-surface-container-highest':'#333538',
+            'dark-on-surface':'#E2E2E7','dark-surface-variant':'#43474F','dark-on-surface-variant':'#C3C6D0',
+            'dark-outline':'#8D919A','dark-outline-variant':'#43474F','dark-inverse-surface':'#E2E2E7','dark-inverse-on-surface':'#2F3034',
+            'dark-inverse-primary':'#396092','dark-shadow':'#000000','dark-scrim':'#000000'
+          },
+          borderRadius: {'sm':'6px','DEFAULT':'10px','md':'12px','lg':'16px','xl':'24px','full':'9999px'},
+          spacing: {'gutter-xs':'4px','gutter-sm':'8px','gutter-md':'12px','gutter-lg':'16px','gutter-xl':'24px','section':'32px','page-margin':'16px'},
+          fontFamily: {'display':['"Wix Madefor Display"','sans-serif'],'headline':['"Wix Madefor Display"','sans-serif'],'title':['"Instrument Sans"','sans-serif'],'body':['"Instrument Sans"','sans-serif'],'label':['"Instrument Sans"','sans-serif'],'mono':['"Red Hat Mono"','monospace']},
+          fontSize: {
+            'display-lg':['44px',{lineHeight:'52px',letterSpacing:'-0.5px',fontWeight:'700'}],
+            'display-lg-mobile':['32px',{lineHeight:'40px',letterSpacing:'-0.25px',fontWeight:'700'}],
+            'headline-lg':['32px',{lineHeight:'38px',letterSpacing:'-0.25px',fontWeight:'700'}],
+            'headline-md':['24px',{lineHeight:'30px',letterSpacing:'-0.2px',fontWeight:'700'}],
+            'title-lg':['20px',{lineHeight:'26px',fontWeight:'600'}],
+            'title-md':['16px',{lineHeight:'22px',fontWeight:'600'}],
+            'body-lg':['16px',{lineHeight:'24px',fontWeight:'400'}],
+            'body-md':['14px',{lineHeight:'20px',fontWeight:'400'}],
+            'label-lg':['14px',{lineHeight:'18px',letterSpacing:'0.1px',fontWeight:'600'}],
+            'label-md':['12px',{lineHeight:'16px',letterSpacing:'0.2px',fontWeight:'600'}],
+            'label-sm':['11px',{lineHeight:'14px',fontWeight:'500'}],
+            'mono-lg':['28px',{lineHeight:'34px',fontWeight:'600'}],
+            'mono-md':['15px',{lineHeight:'20px',fontWeight:'500'}]
+          },
+          transitionDuration: {'state-change':'120ms','surface-enter':'220ms','surface-exit':'150ms'},
+          transitionTimingFunction: {'state-change':'ease-out','surface-enter':'cubic-bezier(0.2, 0, 0, 1)','surface-exit':'cubic-bezier(0.3, 0, 1, 1)'}
+        }
+      }
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500;600;700&family=Wix+Madefor+Display:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined,.material-symbols-rounded,.material-symbols-sharp,.material-icons{display:inline-block;width:1em;height:1em;line-height:1!important;box-sizing:content-box;overflow:hidden;white-space:nowrap;direction:ltr;vertical-align:middle}
+    html,body,#root{height:100%}
+    body{margin:0;background:#F9F9FE;color:#1A1C1F;font-family:"Instrument Sans",sans-serif;-webkit-font-smoothing:antialiased}
+    /* Botones táctiles mínimo 44px */
+    button,a[role=tab],a[href]{min-height:44px}
+    button[aria-label]{min-height:44px}
+    .no-tap{min-height:0}
+    /* Scroll suave y sin overflow horizontal */
+    #root{overflow-x:hidden}
+    [hidden]{display:none!important}
+    /* Animación entrada tarjetas */
+    @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+    .fade-up{animation:fadeUp .22s cubic-bezier(0.2,0,0,1)}
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div id="root"></div>
+
+  <!-- React + Babel + Supabase + Recharts (CDN, sin paso de build) -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- Reconfigurar preset react de Babel: runtime "classic" (React.createElement) en lugar de
+       "automatic" (import from "react/jsx-runtime") que falla en scripts classic no-module.
+       Desactivamos el procesamiento automático de script tags y lo hacemos manualmente con las
+       opciones correctas, para asegurar runtime: 'classic'. -->
+  <script>
+    (function () {
+      // Procesar todos los script[type="text/jsx"] en orden, con runtime classic.
+      // Usamos type="text/jsx" (no "text/babel") para que Babel standalone no los
+      // auto-transforme con runtime "automatic" (que inserta imports ESM y falla).
+      function runScripts() {
+        var scripts = document.querySelectorAll('script[type="text/jsx"]');
+        var i = 0;
+        function next() {
+          if (i >= scripts.length) return;
+          var s = scripts[i++];
+          var src = s.getAttribute('src');
+          var done = function (code) {
+            try {
+              var out = Babel.transform(code, {
+                presets: [['react', { runtime: 'classic' }]],
+                filename: 'inline.jsx'
+              }).code;
+              var fn = new Function(out);
+              fn();
+            } catch (e) {
+              console.error('Babel exec error en script ' + (i - 1) + ':', e.message);
+            }
+            next();
+          };
+          if (src) {
+            fetch(src).then(function (r) { return r.text(); }).then(done).catch(function (e) { console.error(e); next(); });
+          } else {
+            done(s.textContent);
+          }
+        }
+        next();
+      }
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', runScripts);
+      } else {
+        runScripts();
+      }
+    })();
+  </script>
+  <!-- Supabase JS UMD build (expone window.supabase) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <!-- La gráfica del Mapa se dibuja con SVG nativo (sin dependencias, respeta el diseño original) -->
+
+  <!-- ====================== CONFIG + HELPERS ====================== -->
+  <script type="text/jsx">
+    /* Pega aquí tus claves de Supabase (Project Settings → API).
+       Déjalas vacías para usar el modo demo local (localStorage). */
+    const SUPABASE_URL  = '';  // ej. 'https://xxxx.supabase.co'
+    const SUPABASE_ANON = '';  // ej. 'eyJhbGciOiJI...'
+
+    const DEMO_MODE = !SUPABASE_URL || !SUPABASE_ANON;
+    let sbClient = null;
+    if (!DEMO_MODE) {
+      try { sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON); }
+      catch (e) { console.error('Supabase init error', e); }
+    }
+
+    /* ---------- utilidades ---------- */
+    const cn = (...c) => c.filter(Boolean).join(' ');
+    const fmt = (n, d = 1) => {
+      const v = Number(n) || 0;
+      return v.toLocaleString('es', { minimumFractionDigits: d, maximumFractionDigits: d });
+    };
+    const pad = (n) => String(n).padStart(2, '0');
+    const nowTime = () => {
+      const d = new Date();
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const toIso = (d = new Date()) => d.toISOString();
+    const todayLabel = (iso) => {
+      const d = new Date(iso), t = new Date();
+      if (d.toDateString() === t.toDateString()) return 'Hoy';
+      const y = new Date(); y.setDate(y.getDate() - 1);
+      if (d.toDateString() === y.toDateString()) return 'Ayer';
+      return d.toLocaleDateString('es', { day: '2-digit', month: 'short' });
+    };
+    const timeLabel = (iso) => {
+      const d = new Date(iso);
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+
+    /* ---------- fórmulas DT1 ---------- */
+    // conversión: g cubiertos por 1 U a partir de U por cada 15g
+    const gPerU = (uPorInter) => 15 / (Number(uPorInter) || 1);
+    const uPerInter = (gPerU_) => 15 / (Number(gPerU_) || 1);
+    // factor de subida por 1 g de CHO
+    const factorSubida1g = (isf, gPU) => Number(isf) / (Number(gPU) || 1);
+
+    // franja activa a partir de hora HH:MM
+    const findFranja = (franjas, hhmm) => {
+      if (!franjas?.length) return null;
+      const [h, m] = hhmm.split(':').map(Number);
+      const mins = h * 60 + m;
+      return franjas.find((f) => {
+        const [hi, mi] = f.hora_inicio.split(':').map(Number);
+        const [hf, mf] = f.hora_fin.split(':').map(Number);
+        let a = hi * 60 + mi, b = hf * 60 + mf;
+        if (b === 0) b = 24 * 60;     // '00:00' como fin = fin de día
+        return mins >= a && mins < b;
+      }) || franjas.find((f) => f.hora_inicio === '00:00') || franjas[0];
+    };
+
+    // IOB por decaimiento lineal según DIA (horas)
+    const calcIOB = (logs, diaHoras, ahora = new Date()) => {
+      const dias = Number(diaHoras) || 3.5;
+      let iob = 0;
+      for (const log of logs) {
+        if (!log.insulina) continue;
+        const dt = (ahora - new Date(log.fecha_hora)) / 36e5; // horas
+        if (dt < 0) continue;
+        if (dt >= dias) continue;
+        iob += Number(log.insulina) * (1 - dt / dias);
+      }
+      return Math.max(0, iob);
+    };
+
+    // pre-bolus: 15 min si <=150, si no 2 primeros dígitos
+    const preBolusMin = (glucosa) => {
+      const g = Math.round(Number(glucosa) || 0);
+      if (g <= 150) return 15;
+      return Math.floor(g / 10);  // 175→17, 200→20, 142→14
+    };
+
+    // etiqueta visual de auditoría 4h
+    const estadoAuditoria = (gInicial, gFinal) => {
+      const diff = (Number(gFinal) || 0) - (Number(gInicial) || 0);
+      if (Math.abs(diff) <= 30) return 'en_rango';
+      return diff > 30 ? 'falto' : 'sobo';
+    };
+
+    /* ---------- capa de datos (Supabase o localStorage demo) ---------- */
+    const DB = (() => {
+      const LS = {
+        perfiles: 'glucofit.perfiles',
+        franjas:  'glucofit.franjas',
+        bitacora: 'glucofit.bitacora',
+        session:  'glucofit.session'
+      };
+      const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
+      const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+      const FRANJAS_DEFAULT = [
+        { nombre: 'Madrugada', hora_inicio:'00:00', hora_fin:'06:00', isf:55, u_por_inter:1.0,  icono:'bedtime',      posicion:0 },
+        { nombre: 'Desayuno',  hora_inicio:'06:00', hora_fin:'10:30', isf:45, u_por_inter:4.0,  icono:'wb_sunny',     posicion:1 },
+        { nombre: 'Almuerzo',  hora_inicio:'11:00', hora_fin:'15:30', isf:50, u_por_inter:2.66, icono:'light_mode',   posicion:2 },
+        { nombre: 'Tarde',     hora_inicio:'16:00', hora_fin:'19:30', isf:52, u_por_inter:2.5,  icono:'wb_twilight',  posicion:3 },
+        { nombre: 'Noche',     hora_inicio:'20:00', hora_fin:'23:59', isf:55, u_por_inter:2.14, icono:'nights_stay',  posicion:4 }
+      ];
+
+      // ---- demo helpers ----
+      const demoSeed = (uid) => {
+        if (read(LS.franjas).some((f) => f.user_id === uid)) return;
+        const list = FRANJAS_DEFAULT.map((f) => ({ id: crypto.randomUUID(), user_id: uid, ...f }));
+        write(LS.franjas, [...read(LS.franjas), ...list]);
+        write(LS.perfiles, [...read(LS.perfiles).filter((p) => p.user_id !== uid), { user_id: uid, unidad_cho:'gramos', dia_horas:3.5, objetivo_glucosa:100 }]);
+      };
+
+      return {
+        DEMO_MODE,
+        async getSession() {
+          if (DEMO_MODE) {
+            const s = localStorage.getItem(LS.session);
+            return s ? JSON.parse(s) : null;
+          }
+          const { data } = await sbClient.auth.getSession();
+          return data.session ? { user: data.session.user } : null;
+        },
+        onAuth(cb) {
+          if (DEMO_MODE) return () => {};
+          const { data } = sbClient.auth.onAuthStateChange((_e, session) => cb(session ? { user: session.user } : null));
+          return () => data.subscription.unsubscribe();
+        },
+        async signUp({ email, password, nombre }) {
+          if (DEMO_MODE) {
+            const users = JSON.parse(localStorage.getItem('glucofit.users') || '{}');
+            if (users[email]) throw new Error('Ya existe una cuenta con este correo.');
+            const uid = crypto.randomUUID();
+            users[email] = { uid, password, nombre: nombre || '' };
+            localStorage.setItem('glucofit.users', JSON.stringify(users));
+            demoSeed(uid);
+            const session = { user: { id: uid, email, user_metadata: { nombre: nombre || '' } } };
+            localStorage.setItem(LS.session, JSON.stringify(session));
+            return session;
+          }
+          const { data, error } = await sbClient.auth.signUp({ email, password, options: { data: { nombre } } });
+          if (error) throw error;
+          if (!data.session) throw new Error('Revisa tu correo para confirmar la cuenta (Supabase Auth).');
+          return { user: data.user };
+        },
+        async signIn({ email, password }) {
+          if (DEMO_MODE) {
+            const users = JSON.parse(localStorage.getItem('glucofit.users') || '{}');
+            const u = users[email];
+            if (!u || u.password !== password) throw new Error('Correo o contraseña incorrectos.');
+            demoSeed(u.uid);
+            const session = { user: { id: u.uid, email, user_metadata: { nombre: u.nombre || '' } } };
+            localStorage.setItem(LS.session, JSON.stringify(session));
+            return session;
+          }
+          const { data, error } = await sbClient.auth.signInWithPassword({ email, password });
+          if (error) throw error;
+          return { user: data.user };
+        },
+        async recoverPassword(email) {
+          if (DEMO_MODE) throw new Error('En modo demo no se envían correos. Configura Supabase para activar recuperación.');
+          const { error } = await sbClient.auth.resetPasswordForEmail(email);
+          if (error) throw error;
+        },
+        async signOut() {
+          if (DEMO_MODE) { localStorage.removeItem(LS.session); return; }
+          await sbClient.auth.signOut();
+        },
+
+        // ---- perfil ----
+        async getPerfil(uid) {
+          if (DEMO_MODE) {
+            const p = read(LS.perfiles).find((x) => x.user_id === uid);
+            return p || { user_id: uid, unidad_cho:'gramos', dia_horas:3.5, objetivo_glucosa:100, nombre:'' };
+          }
+          const { data } = await sbClient.from('perfiles').select('*').eq('user_id', uid).maybeSingle();
+          return data || { user_id: uid, unidad_cho:'gramos', dia_horas:3.5, objetivo_glucosa:100, nombre:'' };
+        },
+        async savePerfil(uid, perfil) {
+          if (DEMO_MODE) {
+            const all = read(LS.perfiles).filter((p) => p.user_id !== uid);
+            all.push({ ...perfil, user_id: uid });
+            write(LS.perfiles, all);
+            return;
+          }
+          await sbClient.from('perfiles').upsert({ ...perfil, user_id: uid });
+        },
+
+        // ---- franjas ----
+        async getFranjas(uid) {
+          if (DEMO_MODE) {
+            return read(LS.franjas).filter((f) => f.user_id === uid).sort((a,b)=>a.posicion-b.posicion);
+          }
+          const { data, error } = await sbClient.from('franjas').select('*').eq('user_id', uid).order('posicion');
+          if (error) throw error;
+          return data || [];
+        },
+        async saveFranja(uid, franja) {
+          if (DEMO_MODE) {
+            const all = read(LS.franjas);
+            if (!franja.id) { franja.id = crypto.randomUUID(); franja.user_id = uid; all.push(franja); }
+            else { const i = all.findIndex((f)=>f.id===franja.id); if(i>=0) all[i] = { ...all[i], ...franja, user_id: uid }; }
+            write(LS.franjas, all); return franja;
+          }
+          const payload = { ...franja, user_id: uid };
+          if (franja.id) { const { data } = await sbClient.from('franjas').upsert(payload).select().single(); return data; }
+          const { data } = await sbClient.from('franjas').insert(payload).select().single(); return data;
+        },
+        async deleteFranja(uid, id) {
+          if (DEMO_MODE) { write(LS.franjas, read(LS.franjas).filter((f)=>f.id!==id)); return; }
+          await sbClient.from('franjas').delete().eq('id', id);
+        },
+
+        // ---- bitácora ----
+        async getBitacora(uid) {
+          if (DEMO_MODE) return read(LS.bitacora).filter((b)=>b.user_id===uid).sort((a,b)=>new Date(b.fecha_hora)-new Date(a.fecha_hora)).reverse();
+          const { data, error } = await sbClient.from('bitacora').select('*').eq('user_id', uid).order('fecha_hora',{ascending:false});
+          if (error) throw error;
+          return data || [];
+        },
+        async saveBitacora(uid, row) {
+          if (DEMO_MODE) {
+            const all = read(LS.bitacora);
+            if (!row.id) { row.id = crypto.randomUUID(); row.user_id = uid; all.push(row); }
+            else { const i = all.findIndex((b)=>b.id===row.id); if(i>=0) all[i] = { ...all[i], ...row, user_id: uid }; }
+            write(LS.bitacora, all); return row;
+          }
+          const payload = { ...row, user_id: uid };
+          if (row.id) { const { data } = await sbClient.from('bitacora').upsert(payload).select().single(); return data; }
+          const { data } = await sbClient.from('bitacora').insert(payload).select().single(); return data;
+        },
+        async deleteBitacora(uid, id) {
+          if (DEMO_MODE) { write(LS.bitacora, read(LS.bitacora).filter((b)=>b.id!==id)); return; }
+          await sbClient.from('bitacora').delete().eq('id', id);
+        }
+      };
+    })();
+
+    window.__App = { SUPABASE_URL, SUPABASE_ANON, DEMO_MODE, DB, cn, fmt, clamp,
+      nowTime, toIso, todayLabel, timeLabel, pad,
+      gPerU, uPerInter, factorSubida1g, findFranja, calcIOB, preBolusMin, estadoAuditoria };
+  </script>
+    window.Icon = Icon; window.Field = Field; window.BottomNav = BottomNav; window.InstallBanner = InstallBanner; window.DisclaimerNote = DisclaimerNote;
+
+  <!-- ====================== COMPONENTES UI BÁSICOS ====================== -->
+  <script type="text/jsx">
+    const { useState, useEffect, useRef, useMemo } = React;
+    const { cn, fmt, clamp, nowTime, todayLabel, timeLabel, pad } = window.__App;
+
+    /* ---------- Icon (Material Symbols) ---------- */
+    const Icon = ({ name, className = '', fill = false, style }) => (
+      <span className={`material-symbols-outlined ${className}`} style={{ ...(fill ? { fontVariationSettings: "'FILL' 1" } : {}), ...style }} aria-hidden="true">{name}</span>
+    );
+
+    /* ---------- Input number con icono ---------- */
+    const Field = ({ label, icon, type = 'number', value, onChange, suffix, placeholder, inputMode, step = 1, accent = 'primary' }) => (
+      <label className="flex flex-col gap-gutter-xs">
+        <span className="font-label text-label-md text-light-on-surface-variant">{label}</span>
+        <div className="relative flex items-center">
+          {icon && <Icon name={icon} className="absolute left-3 text-light-on-surface-variant text-title-md pointer-events-none" />}
+          <input
+            type={type} inputMode={inputMode} step={step} value={value} placeholder={placeholder}
+            onChange={onChange}
+            className={cn(
+              "w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest",
+              icon ? 'pl-10' : 'pl-gutter-md',
+              suffix ? 'pr-12' : 'pr-gutter-md',
+              "py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface",
+              "focus:outline-none focus:border-light-primary focus:ring-2 focus:ring-light-primary/20",
+              accent === 'error' && 'border-light-error focus:border-light-error focus:ring-light-error/20'
+            )}
+          />
+          {suffix && <span className="absolute right-3 text-light-on-surface-variant font-label text-label-md">{suffix}</span>}
+        </div>
+      </label>
+    );
+
+    /* ---------- Bottom Navigation ---------- */
+    const NAV_ITEMS = [
+      { id: 'calculadora', label: 'Calculadora', icon: 'calculate' },
+      { id: 'franjas',     label: 'Franjas',     icon: 'schedule' },
+      { id: 'bitacora',    label: 'Bitácora',    icon: 'menu_book' },
+      { id: 'mapa',        label: 'Mapa',        icon: 'bar_chart' }
+    ];
+    const BottomNav = ({ current, onNavigate }) => (
+      <nav aria-label="Navegación principal" className="fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest border-t border-light-outline-variant">
+        <div className="max-w-md mx-auto grid grid-cols-4 h-16">
+          {NAV_ITEMS.map((it) => {
+            const active = current === it.id;
+            return (
+              <button key={it.id} type="button" onClick={() => onNavigate(it.id)}
+                aria-current={active ? 'page' : undefined}
+                className={cn('flex flex-col items-center justify-center gap-gutter-xs min-h-0',
+                  active ? 'text-light-primary' : 'text-light-on-surface-variant hover:text-light-primary')}>
+                <Icon name={it.icon} className="text-title-lg" fill={active} />
+                <span className="font-label text-label-md">{it.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    );
+
+    /* ---------- PWA Install Banner / Modal ---------- */
+    const InstallBanner = ({ demoMode, onLogout, user, onNavigateToProfile }) => {
+      const [hidden, setHidden] = useState(false);
+      const [deferred, setDeferred] = useState(null);
+      const [standalone, setStandalone] = useState(false);
+      const [showSteps, setShowSteps] = useState(false);
+
+      useEffect(() => {
+        const isStandalone = window.matchMedia('(display-mode: standalone)').matches ||
+          window.navigator.standalone === true;
+        setStandalone(isStandalone);
+
+        const onBefore = (e) => { e.preventDefault(); setDeferred(e); };
+        window.addEventListener('beforeinstallprompt', onBefore);
+        return () => window.removeEventListener('beforeinstallprompt', onBefore);
+      }, []);
+
+      const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) && /safari/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent);
+      const showInstall = (!standalone && (deferred || isIOS)) && !hidden;
+
+      const triggerInstall = async () => {
+        if (deferred) {
+          deferred.prompt();
+          const { outcome } = await deferred.userChoice;
+          if (outcome === 'accepted') setHidden(true);
+          setDeferred(null);
+        } else {
+          setShowSteps(true);
+        }
+      };
+
+      if (hidden && !showSteps) return null;
+
+      return (
+        <>
+          <div className="bg-light-surface-container-low border-b border-light-outline-variant/60 px-page-margin py-gutter-sm flex items-center justify-between gap-gutter-sm">
+            <div className="flex items-center gap-gutter-sm min-w-0">
+              <Icon name="download_for_offline" className="text-light-primary text-title-md shrink-0" />
+              <span className="font-label text-label-md text-light-on-surface truncate">
+                {standalone ? `Hola, ${user?.user_metadata?.nombre || user?.email || 'usuario'}` : 'Instalar App en tu celular'}
+              </span>
+              {demoMode && !standalone && (
+                <span className="hidden sm:inline-flex items-center px-gutter-xs py-px rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">Demo</span>
+              )}
+            </div>
+            <div className="flex items-center gap-gutter-xs shrink-0">
+              {onLogout && (
+                <button type="button" onClick={onLogout} aria-label="Cerrar sesión"
+                  className="px-gutter-sm py-gutter-xs rounded-full text-light-on-surface-variant hover:bg-light-surface-container font-label text-label-md">
+                  <Icon name="logout" className="text-label-lg" />
+                </button>
+              )}
+              {!standalone && (
+                <button type="button" onClick={triggerInstall}
+                  className="px-gutter-sm py-gutter-xs rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container">
+                  Instalar
+                </button>
+              )}
+              <button type="button" onClick={() => setHidden(true)} aria-label="Cerrar aviso"
+                className="p-gutter-xs rounded-full text-light-on-surface-variant hover:bg-light-surface-container no-tap">
+                <Icon name="close" className="text-title-md" />
+              </button>
+            </div>
+          </div>
+
+          {showSteps && (
+            <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-gutter-md" onClick={() => setShowSteps(false)}>
+              <div className="w-full max-w-sm bg-light-surface-container-lowest rounded-lg border border-light-outline-variant p-gutter-xl flex flex-col gap-gutter-md fade-up" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center justify-between">
+                  <h3 className="font-headline text-title-lg text-light-on-surface">Instalar en iPhone / Safari</h3>
+                  <button onClick={() => setShowSteps(false)} className="p-gutter-xs rounded-full text-light-on-surface-variant no-tap" aria-label="Cerrar"><Icon name="close" /></button>
+                </div>
+                <ol className="flex flex-col gap-gutter-md">
+                  <li className="flex items-center gap-gutter-md">
+                    <div className="w-10 h-10 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center shrink-0"><Icon name="ios_share" /></div>
+                    <p className="font-body text-body-md text-light-on-surface">Toca el botón <strong>Compartir</strong> abajo en Safari.</p>
+                  </li>
+                  <li className="flex items-center gap-gutter-md">
+                    <div className="w-10 h-10 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center shrink-0"><Icon name="add_box" /></div>
+                    <p className="font-body text-body-md text-light-on-surface">Desplázate y selecciona <strong>“Agregar a pantalla de inicio”</strong>.</p>
+                  </li>
+                  <li className="flex items-center gap-gutter-md">
+                    <div className="w-10 h-10 rounded-full bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0"><Icon name="check_circle" /></div>
+                    <p className="font-body text-body-md text-light-on-surface">Confirma. La app aparecerá con su icono, sin barra del navegador.</p>
+                  </li>
+                </ol>
+                <p className="font-label text-label-md text-light-on-surface-variant border-t border-light-outline-variant/60 pt-gutter-md">Aviso educativo: esta app no sustituye a tu médico o endocrinólogo.</p>
+              </div>
+            </div>
+          )}
+        </>
+      );
+    };
+
+    /* ---------- Disclaimer footer ---------- */
+    const DisclaimerNote = () => (
+      <p className="font-label text-label-md text-light-on-surface-variant text-center px-gutter-md">
+        🩺 Herramienta educativa de registro. No sustituye el criterio ni las indicaciones de tu médico o endocrinólogo.
+      </p>
+    );
+  </script>
+    window.LoginScreen = LoginScreen;
+
+  <!-- ====================== PANTALLA 1: LOGIN / REGISTRO ====================== -->
+  <script type="text/jsx">
+    const { useState } = React;
+    const { cn } = window.__App;
+    const { DB } = window.__App;
+
+    const LoginScreen = ({ onAuthed }) => {
+      const [mode, setMode] = useState('login'); // login | register
+      const [email, setEmail] = useState('');
+      const [password, setPassword] = useState('');
+      const [nombre, setNombre] = useState('');
+      const [accept, setAccept] = useState(false);
+      const [showPw, setShowPw] = useState(false);
+      const [error, setError] = useState('');
+      const [recover, setRecover] = useState(false);
+      const [loading, setLoading] = useState(false);
+      const [info, setInfo] = useState('');
+
+      const submit = async (e) => {
+        e.preventDefault();
+        setError(''); setInfo('');
+        if (mode === 'register' && !accept) { setError('Debes aceptar el aviso educativo no médico para crear la cuenta.'); return; }
+        if (password.length < 6) { setError('La contraseña debe tener al menos 6 caracteres.'); return; }
+        setLoading(true);
+        try {
+          if (mode === 'register') {
+            await DB.signUp({ email, password, nombre });
+          } else {
+            await DB.signIn({ email, password });
+          }
+          onAuthed();
+        } catch (err) {
+          setError(err.message || 'Error al iniciar sesión.');
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      const doRecover = async (e) => {
+        e.preventDefault();
+        setError(''); setInfo('');
+        if (!email) { setError('Ingresa tu correo para enviar el enlace de recuperación.'); return; }
+        try { await DB.recoverPassword(email); setInfo('Si el correo existe, recibirás un enlace para restablecer tu contraseña.'); }
+        catch (err) { setError(err.message); }
+      };
+
+      const demoMode = window.__App.DEMO_MODE;
+
+      return (
+        <div className="min-h-screen max-w-md mx-auto flex flex-col justify-between px-page-margin py-gutter-xl gap-gutter-xl">
+          {/* Brand Header */}
+          <header className="flex flex-col items-center text-center gap-gutter-md pt-gutter-lg">
+            <div className="w-16 h-16 rounded-xl bg-light-primary flex items-center justify-center border border-light-primary-container">
+              <svg className="w-9 h-9 text-light-secondary-container" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+                <path d="M18 4C18 4 8 15.2 8 22C8 27.5228 12.4772 32 18 32C23.5228 32 28 27.5228 28 22C28 15.2 18 4 18 4Z" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round"/>
+                <path d="M12.5 22.5H15.5L17.5 18.5L19.5 25.5L21.5 21.5H23.5" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
+              </svg>
+            </div>
+            <div className="flex flex-col gap-gutter-xs">
+              <h1 className="font-headline text-headline-lg text-light-primary tracking-tight">DBT Coaching</h1>
+              <p className="font-body text-body-md text-light-on-surface-variant text-pretty max-w-xs">
+                Gestión educativa de Diabetes Tipo 1 y coaching fitness para entrenar con confianza.
+              </p>
+            </div>
+          </header>
+
+          {/* Auth Card */}
+          <main className="flex-1 flex flex-col justify-center">
+            <section className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-xl flex flex-col gap-gutter-lg fade-up">
+              {!recover ? (
+                <>
+                  {/* Mode Switcher */}
+                  <div role="tablist" aria-label="Tipo de acceso" className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded-md bg-light-surface-container-low border border-light-outline-variant/60">
+                    <button type="button" role="tab" aria-selected={mode === 'login'} onClick={() => setMode('login')}
+                      className={cn('py-gutter-sm px-gutter-md rounded-sm font-label text-label-lg transition-colors duration-state-change ease-state-change',
+                        mode === 'login' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant hover:text-light-on-surface')}>
+                      Iniciar sesión
+                    </button>
+                    <button type="button" role="tab" aria-selected={mode === 'register'} onClick={() => setMode('register')}
+                      className={cn('py-gutter-sm px-gutter-md rounded-sm font-label text-label-lg transition-colors duration-state-change ease-state-change',
+                        mode === 'register' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant hover:text-light-on-surface')}>
+                      Crear cuenta
+                    </button>
+                  </div>
+
+                  <form onSubmit={submit} className="flex flex-col gap-gutter-lg">
+                    {mode === 'register' && (
+                      <label className="flex flex-col gap-gutter-xs">
+                        <span className="font-label text-label-md text-light-on-surface-variant">Nombre completo</span>
+                        <div className="relative flex items-center">
+                          <span className="material-symbols-outlined absolute left-3 text-light-on-surface-variant text-title-lg pointer-events-none" aria-hidden="true">person</span>
+                          <input type="text" required value={nombre} onChange={(e)=>setNombre(e.target.value)} placeholder="Tu nombre"
+                            className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest pl-10 pr-gutter-md py-gutter-md font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                        </div>
+                      </label>
+                    )}
+
+                    <label className="flex flex-col gap-gutter-xs">
+                      <span className="font-label text-label-md text-light-on-surface-variant">Correo electrónico</span>
+                      <div className="relative flex items-center">
+                        <span className="material-symbols-outlined absolute left-3 text-light-on-surface-variant text-title-lg pointer-events-none" aria-hidden="true">mail</span>
+                        <input type="email" required value={email} onChange={(e)=>setEmail(e.target.value)} placeholder="tu@correo.com" inputMode="email"
+                          className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest pl-10 pr-gutter-md py-gutter-md font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                      </div>
+                    </label>
+
+                    <label className="flex flex-col gap-gutter-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-label text-label-md text-light-on-surface-variant">Contraseña</span>
+                        <button type="button" onClick={() => setRecover(true)} className="font-label text-label-md text-light-primary hover:underline text-left">¿Olvidaste tu clave?</button>
+                      </div>
+                      <div className="relative flex items-center">
+                        <span className="material-symbols-outlined absolute left-3 text-light-on-surface-variant text-title-lg pointer-events-none" aria-hidden="true">lock</span>
+                        <input type={showPw ? 'text' : 'password'} required value={password} onChange={(e)=>setPassword(e.target.value)} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} placeholder="••••••••"
+                          className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest pl-10 pr-11 py-gutter-md font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                        <button type="button" onClick={() => setShowPw(!showPw)} aria-label="Mostrar u ocultar contraseña" className="absolute right-2 p-gutter-xs rounded-full text-light-on-surface-variant hover:text-light-primary no-tap">
+                          <span className="material-symbols-outlined text-title-md" aria-hidden="true">{showPw ? 'visibility_off' : 'visibility'}</span>
+                        </button>
+                      </div>
+                    </label>
+
+                    {mode === 'register' && (
+                      <label className="flex items-start gap-gutter-md p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant/60 cursor-pointer">
+                        <input type="checkbox" checked={accept} onChange={(e)=>setAccept(e.target.checked)} required
+                          className="mt-0.5 h-5 w-5 rounded-sm border-light-outline text-light-primary focus:ring-light-primary"/>
+                        <span className="font-body text-body-md text-light-on-surface-variant text-pretty">
+                          Acepto el <strong className="font-semibold text-light-on-surface">aviso educativo no médico</strong>: esta herramienta orienta cálculos de aprendizaje y no sustituye las indicaciones de mi equipo de salud.
+                        </span>
+                      </label>
+                    )}
+
+                    {error && <div className="rounded-md bg-light-error-container/60 text-light-on-error-container font-label text-label-md px-gutter-md py-gutter-sm">{error}</div>}
+                    {info && <div className="rounded-md bg-light-secondary-container/40 text-light-on-secondary-container font-label text-label-md px-gutter-md py-gutter-sm">{info}</div>}
+
+                    <button type="submit" disabled={loading}
+                      className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md rounded-md bg-light-primary text-light-on-primary font-label text-label-lg transition-colors duration-state-change ease-state-change hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2 disabled:opacity-60">
+                      <span>{mode === 'login' ? 'Ingresar a GlucoFit' : 'Crear cuenta educativa'}</span>
+                      <span className="material-symbols-outlined text-title-md" aria-hidden="true">arrow_forward</span>
+                    </button>
+
+                    {demoMode && (
+                      <p className="text-center font-label text-label-md text-light-on-surface-variant">
+                        Modo demo activo · los datos se guardan localmente en este navegador.
+                        Para sincronizar en la nube, pega tus claves de Supabase en <code className="font-mono text-mono-md">index.html</code>.
+                      </p>
+                    )}
+                  </form>
+                </>
+              ) : (
+                <div className="flex flex-col gap-gutter-lg fade-up">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-headline text-title-lg text-light-on-surface">Recuperar contraseña</h2>
+                    <button type="button" onClick={() => setRecover(false)} className="p-gutter-xs rounded-full text-light-on-surface-variant no-tap" aria-label="Volver"><span className="material-symbols-outlined text-title-md">arrow_back</span></button>
+                  </div>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-light-on-surface-variant">Correo electrónico</span>
+                    <input type="email" required value={email} onChange={(e)=>setEmail(e.target.value)} placeholder="tu@correo.com"
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-md font-body text-body-md focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                  </label>
+                  {error && <div className="rounded-md bg-light-error-container/60 text-light-on-error-container font-label text-label-md px-gutter-md py-gutter-sm">{error}</div>}
+                  {info && <div className="rounded-md bg-light-secondary-container/40 text-light-on-secondary-container font-label text-label-md px-gutter-md py-gutter-sm">{info}</div>}
+                  <button onClick={doRecover} className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md rounded-md bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container">
+                    Enviar enlace de recuperación
+                  </button>
+                </div>
+              )}
+            </section>
+          </main>
+
+          {/* Footer Trust Note */}
+          <footer className="text-center pb-gutter-sm flex flex-col gap-gutter-xs">
+            <p className="font-label text-label-md text-light-on-surface-variant">
+              Datos privados · Enfoque educativo T1D &amp; Fitness
+            </p>
+            <DisclaimerNote />
+          </footer>
+        </div>
+      );
+    };
+  </script>
+    window.Calculadora = Calculadora;
+
+  <!-- ====================== PANTALLA 2: CALCULADORA ====================== -->
+  <script type="text/jsx">
+    const { useState, useMemo, useEffect } = React;
+    const { cn, fmt, nowTime, gPerU, factorSubida1g, findFranja, calcIOB, preBolusMin } = window.__App;
+
+    const Calculadora = ({ user, perfil, franjas, bitacora, onSaveLog, onChangeUnidad }) => {
+      const [tab, setTab] = useState('comida');   // comida | hipo
+      const [unidad, setUnidad] = useState(perfil?.unidad_cho || 'gramos');
+      const [hora, setHora] = useState(nowTime());
+      const [comida, setComida] = useState('');    // gramos o intercambios según unidad
+      const [glucosa, setGlucosa] = useState('142');
+      const [objetivo, setObjetivo] = useState(String(perfil?.objetivo_glucosa ?? 100));
+      const [editIob, setEditIob] = useState(false);
+      const [iobManual, setIobManual] = useState('');
+
+      // hipo
+      const [hGlucosa, setHGlucosa] = useState('64');
+      const [hObjetivo, setHObjetivo] = useState('110');
+      const [hHora, setHHora] = useState(nowTime());
+      const [hIob, setHIob] = useState(false);
+      const [hWorkout, setHWorkout] = useState(false);
+
+      // detectar franja activa
+      const franja = useMemo(() => findFranja(franjas, hora), [franjas, hora]);
+      const franjaH = useMemo(() => findFranja(franjas, hHora), [franjas, hHora]);
+
+      // conversión de unidades
+      const toggleUnidad = (m) => {
+        if (m === unidad) return;
+        // convertir el valor de comida al nuevo modo
+        const cur = parseFloat(comida) || 0;
+        if (m === 'intercambios') setComida(cur > 0 ? (cur / 15).toFixed(1) : '');
+        else setComida(cur > 0 ? String(Math.round(cur * 15)) : '');
+        setUnidad(m);
+        onChangeUnidad(m);
+      };
+
+      // IOB automático (decaimiento lineal según DIA)
+      const iobAuto = useMemo(() => calcIOB(bitacora, perfil?.dia_horas || 3.5),
+        [bitacora, perfil?.dia_horas]);
+      const iob = editIob ? (parseFloat(iobManual) || 0) : iobAuto;
+
+      // cálculo COMIDA
+      const calc = useMemo(() => {
+        const gPerUnit = gPerU(franja?.u_por_inter ?? 1);
+        const isf = Number(franja?.isf ?? 45);
+        const gInput = parseFloat(comida) || 0;
+        const gramos = unidad === 'intercambios' ? gInput * 15 : gInput;
+        const intercambios = gInput > 0 ? (unidad === 'intercambios' ? gInput : gInput / 15) : 0;
+        const g = parseFloat(glucosa) || 100;
+        const t = parseFloat(objetivo) || 100;
+        const insComida = gramos > 0 ? gramos / gPerUnit : 0;     // g / (g/U)
+        const insCorreccion = Math.max(0, (g - t) / isf);
+        const sugerido = Math.max(0, insComida + insCorreccion - iob);
+        const preB = preBolusMin(g);
+        return { gPerUnit, isf, gramos, intercambios, insComida, insCorreccion, sugerido, preB };
+      }, [franja, comida, unidad, glucosa, objetivo, iob]);
+
+      // cálculo HIPO
+      const calcHipo = useMemo(() => {
+        const gPU = gPerU(franjaH?.u_por_inter ?? 1);
+        const isf = Number(franjaH?.isf ?? 45);
+        const f1g = factorSubida1g(isf, gPU);  // mg/dL por 1g
+        const g = parseFloat(hGlucosa) || 0;
+        const t = parseFloat(hObjetivo) || 100;
+        let gramos = Math.max(0, (t - g) / (f1g || 1));
+        if ((hIob || hWorkout) && gramos > 0) gramos += 5;
+        gramos = Math.round(gramos);
+        return { gPU, isf, f1g, gramos };
+      }, [franjaH, hGlucosa, hObjetivo, hIob, hWorkout]);
+
+      const guardarComida = () => {
+        if (calc.gramos <= 0) return;
+        onSaveLog({
+          fecha_hora: new Date().toISOString(),
+          franja_id: franja?.id || null,
+          franja_nombre: franja?.nombre || '',
+          glucosa_inicial: parseFloat(glucosa) || 0,
+          cho_gramos: calc.gramos,
+          intercambios: Number(calc.intercambios.toFixed(2)),
+          insulina: Number(calc.sugerido.toFixed(2)),
+          etiquetas: [],
+          es_limpio: true,
+          glucosa_final: null,
+          estado: 'pendiente',
+          fecha_check_4h: new Date(Date.now() + (3.5 * 3600 * 1000)).toISOString()
+        });
+      };
+
+      const labelFranja = franja ? `${franja.nombre} (1:${fmt(gPerU(franja.u_por_inter),2)} g)` : 'Sin franja';
+
+      return (
+        <div className="px-page-margin pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-md">
+          {/* App Header */}
+          <div className="flex items-center justify-between gap-gutter-sm">
+            <div>
+              <h1 className="font-headline text-headline-md text-light-on-surface">Calculadora</h1>
+              <p className="font-label text-label-md text-light-on-surface-variant">Franja activa: {labelFranja}</p>
+            </div>
+            <span className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-md">
+              <Icon name="school" className="text-label-lg" /> Educativo
+            </span>
+          </div>
+
+          {/* Unit Selector */}
+          <div className="flex items-center justify-between gap-gutter-sm p-gutter-xs rounded-full bg-light-surface-container border border-light-outline-variant/60" role="group" aria-label="Unidad de carbohidratos">
+            <button type="button" aria-pressed={unidad === 'intercambios'} onClick={() => toggleUnidad('intercambios')}
+              className={cn('flex-1 py-gutter-sm px-gutter-md rounded-full font-label text-label-md transition-colors duration-state-change',
+                unidad === 'intercambios' ? 'bg-light-surface-container-lowest text-light-primary border border-light-outline-variant/60' : 'text-light-on-surface-variant')}>
+              Intercambios (15g)
+            </button>
+            <button type="button" aria-pressed={unidad === 'gramos'} onClick={() => toggleUnidad('gramos')}
+              className={cn('flex-1 py-gutter-sm px-gutter-md rounded-full font-label text-label-md transition-colors duration-state-change',
+                unidad === 'gramos' ? 'bg-light-surface-container-lowest text-light-primary border border-light-outline-variant/60' : 'text-light-on-surface-variant')}>
+              Gramos
+            </button>
+          </div>
+
+          {/* Mode Tabs */}
+          <div className="flex flex-col gap-gutter-lg">
+            <div role="tablist" aria-label="Modo de calculadora" className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded-lg bg-light-surface-container border border-light-outline-variant/60">
+              <button role="tab" type="button" aria-selected={tab==='comida'} onClick={() => setTab('comida')}
+                className={cn('inline-flex items-center justify-center gap-gutter-sm py-gutter-md px-gutter-md rounded-md font-label text-label-lg',
+                  tab==='comida' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant hover:text-light-on-surface')}>
+                <Icon name="restaurant" className="text-title-md" /> Comida
+              </button>
+              <button role="tab" type="button" aria-selected={tab==='hipo'} onClick={() => setTab('hipo')}
+                className={cn('inline-flex items-center justify-center gap-gutter-sm py-gutter-md px-gutter-md rounded-md font-label text-label-lg',
+                  tab==='hipo' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant hover:text-light-on-surface')}>
+                <Icon name="emergency" className="text-title-md" /> Rescate Hipo
+              </button>
+            </div>
+
+            {/* PANEL COMIDA */}
+            {tab === 'comida' && (
+              <section role="tabpanel" className="flex flex-col gap-gutter-lg fade-up">
+                <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg grid grid-cols-2 gap-gutter-md">
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-light-on-surface-variant">Hora</span>
+                    <input type="time" value={hora} onChange={(e)=>setHora(e.target.value)}
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                  </label>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-light-on-surface-variant">
+                      Comida ({unidad === 'intercambios' ? 'intercambios 15g' : 'g CHO'})
+                    </span>
+                    <input type="number" inputMode="decimal" step={unidad === 'intercambios' ? '0.5' : '1'} value={comida} onChange={(e)=>setComida(e.target.value)} placeholder="0"
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                  </label>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-light-on-surface-variant">Glucosa actual (mg/dL)</span>
+                    <input type="number" inputMode="numeric" value={glucosa} onChange={(e)=>setGlucosa(e.target.value)}
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                  </label>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-light-on-surface-variant">Objetivo (mg/dL)</span>
+                    <input type="number" inputMode="numeric" value={objetivo} onChange={(e)=>setObjetivo(e.target.value)}
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                  </label>
+                </div>
+
+                {/* Result Card */}
+                <article className="rounded-lg bg-light-primary text-light-on-primary p-gutter-xl flex flex-col gap-gutter-lg">
+                  <div className="flex items-start justify-between gap-gutter-sm">
+                    <div className="flex flex-col gap-gutter-xs">
+                      <span className="font-label text-label-md text-light-on-primary-container">Unidades sugeridas</span>
+                      <div className="flex items-baseline gap-gutter-xs">
+                        <span className="font-headline text-display-lg-mobile tabular-nums text-light-on-primary">{fmt(calc.sugerido,1)}</span>
+                        <span className="font-headline text-title-lg text-light-on-primary-container">U</span>
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-md">
+                      <Icon name="check_circle" className="text-label-lg" /> Cálculo listo
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-gutter-md pt-gutter-md border-t border-light-on-primary/20">
+                    <div className="rounded-md bg-light-primary-container p-gutter-md flex flex-col gap-gutter-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-label text-label-md text-light-on-primary-container">Insulina Activa (IOB)</span>
+                        <button type="button" onClick={() => { setEditIob(!editIob); setIobManual(editIob ? '' : fmt(iobAuto,2)); }} className="text-light-on-primary-container no-tap p-0" aria-label="Editar IOB">
+                          <Icon name={editIob ? 'check' : 'edit'} className="text-label-lg" />
+                        </button>
+                      </div>
+                      {editIob ? (
+                        <input type="number" step="0.1" inputMode="decimal" value={iobManual} onChange={(e)=>setIobManual(e.target.value)} aria-label="IOB manual"
+                          className="w-full rounded-sm border border-light-on-primary-container/60 bg-light-primary text-light-on-primary px-gutter-xs py-gutter-xs font-mono text-mono-md tabular-nums focus:outline-none"/>
+                      ) : (
+                        <span className="font-mono text-title-lg tabular-nums text-light-on-primary">{fmt(iob,2)} U</span>
+                      )}
+                    </div>
+                    <div className="rounded-md bg-light-primary-container p-gutter-md flex flex-col gap-gutter-xs">
+                      <span className="font-label text-label-md text-light-on-primary-container">Pre-bolus</span>
+                      <span className="font-mono text-title-lg tabular-nums text-light-on-primary">{calc.preB} min</span>
+                    </div>
+                  </div>
+
+                  {/* Desglose */}
+                  <div className="grid grid-cols-3 gap-gutter-sm pt-gutter-md border-t border-light-on-primary/20 text-center">
+                    <div><p className="font-label text-label-md text-light-on-primary-container">Comida</p><p className="font-mono text-mono-md tabular-nums">{fmt(calc.insComida,2)} U</p></div>
+                    <div><p className="font-label text-label-md text-light-on-primary-container">Corrección</p><p className="font-mono text-mono-md tabular-nums">{fmt(calc.insCorreccion,2)} U</p></div>
+                    <div><p className="font-label text-label-md text-light-on-primary-container">g/U</p><p className="font-mono text-mono-md tabular-nums">{fmt(calc.gPerUnit,2)}</p></div>
+                  </div>
+
+                  {calc.preB > 15 && (
+                    <p className="font-label text-label-md text-light-on-primary-container/90 flex items-start gap-gutter-xs">
+                      <Icon name="info" className="text-label-lg mt-px" />
+                      Revisa la flecha de tendencia del sensor. Si la comida es alta en grasa o proteína, reduce la espera y considera extender el bolo.
+                    </p>
+                  )}
+
+                  <button onClick={guardarComida} disabled={calc.gramos <= 0}
+                    className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md rounded-md bg-light-secondary text-light-on-secondary font-label text-label-lg hover:opacity-90 disabled:opacity-50">
+                    <Icon name="save" className="text-title-md" /> Guardar comida en bitácora
+                  </button>
+                </article>
+              </section>
+            )}
+
+            {/* PANEL HIPO */}
+            {tab === 'hipo' && (
+              <section role="tabpanel" className="flex flex-col gap-gutter-lg fade-up">
+                <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+                  <div className="grid grid-cols-2 gap-gutter-md">
+                    <label className="flex flex-col gap-gutter-xs">
+                      <span className="font-label text-label-md text-light-on-surface-variant">Glucosa actual (mg/dL)</span>
+                      <input type="number" inputMode="numeric" value={hGlucosa} onChange={(e)=>setHGlucosa(e.target.value)}
+                        className="w-full rounded-md border border-light-error bg-light-error-container/30 px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-error focus:ring-2 focus:ring-light-error/20 focus:outline-none"/>
+                    </label>
+                    <label className="flex flex-col gap-gutter-xs">
+                      <span className="font-label text-label-md text-light-on-surface-variant">Objetivo (mg/dL)</span>
+                      <input type="number" inputMode="numeric" value={hObjetivo} onChange={(e)=>setHObjetivo(e.target.value)}
+                        className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                    </label>
+                  </div>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-light-on-surface-variant">Hora</span>
+                    <input type="time" value={hHora} onChange={(e)=>setHHora(e.target.value)}
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                  </label>
+
+                  <div className="grid grid-cols-1 gap-gutter-sm pt-gutter-xs">
+                    <label className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant/60 cursor-pointer">
+                      <input type="checkbox" checked={hIob} onChange={(e)=>setHIob(e.target.checked)} className="h-5 w-5 rounded-sm border-light-outline text-light-primary focus:ring-light-primary"/>
+                      <span className="font-body text-body-md text-light-on-surface">Tengo insulina rápida activa (IOB &gt; 0)</span>
+                    </label>
+                    <label className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant/60 cursor-pointer">
+                      <input type="checkbox" checked={hWorkout} onChange={(e)=>setHWorkout(e.target.checked)} className="h-5 w-5 rounded-sm border-light-outline text-light-primary focus:ring-light-primary"/>
+                      <span className="font-body text-body-md text-light-on-surface">Voy a entrenar en los próximos 60 min</span>
+                    </label>
+                  </div>
+                  {franjaH && (
+                    <p className="font-label text-label-md text-light-on-surface-variant">Franja: <strong className="text-light-on-surface">{franjaH.nombre}</strong> · factor 1g = <strong className="text-light-on-surface font-mono">{fmt(calcHipo.f1g,2)} mg/dL</strong></p>
+                  )}
+                </div>
+
+                <article className="rounded-lg bg-light-error-container text-light-on-error-container border border-light-error/30 p-gutter-xl flex flex-col items-center text-center gap-gutter-sm">
+                  <span className="font-label text-label-md uppercase tracking-wide">Carbohidratos rápidos sugeridos</span>
+                  <div className="flex items-baseline gap-gutter-xs">
+                    <span className="font-headline text-display-lg-mobile tabular-nums">{calcHipo.gramos}</span>
+                    <span className="font-headline text-title-lg">g</span>
+                  </div>
+                  <p className="font-body text-body-md text-pretty">
+                    {calcHipo.gramos >= 15 ? 'Ej. 150 ml de jugo o 3-4 tabletas de glucosa.' : 'Ej. 3-4 tabletas de glucosa o media manzana.'} Vuelve a medir en 15 minutos.
+                  </p>
+                  {(hIob || hWorkout) && calcHipo.gramos > 0 && (
+                    <p className="font-label text-label-md text-light-on-error-container/90">Incluye +5 g de margen preventivo ({hIob ? 'IOB activo' : ''}{hIob && hWorkout ? ' + ' : ''}{hWorkout ? 'entreno próximo' : ''}).</p>
+                  )}
+                </article>
+              </section>
+            )}
+          </div>
+        </div>
+      );
+    };
+  </script>
+    window.Franjas = Franjas;
+
+  <!-- ====================== PANTALLA 3: FRANJAS HORARIAS ====================== -->
+  <script type="text/jsx">
+    const { useState, useMemo } = React;
+    const { cn, fmt, gPerU, factorSubida1g, findFranja, nowTime } = window.__App;
+
+    const Franjas = ({ user, perfil, franjas, onSaveFranja, onDeleteFranja, onSavePerfil }) => {
+      const [editing, setEditing] = useState({});
+      const [draft, setDraft] = useState({});
+      const ahora = nowTime();
+      const franjaActiva = useMemo(() => findFranja(franjas, ahora), [franjas, ahora]);
+
+      const startEdit = (f) => {
+        setEditing({ ...editing, [f.id]: true });
+        setDraft({ ...draft, [f.id]: {
+          u_por_inter: String(f.u_por_inter),
+          isf: String(f.isf),
+          hora_inicio: f.hora_inicio,
+          hora_fin: f.hora_fin,
+          nombre: f.nombre
+        }});
+      };
+
+      const save = (f) => {
+        const d = draft[f.id];
+        const uPor = parseFloat(d.u_por_inter);
+        const isf = parseFloat(d.isf);
+        onSaveFranja({ ...f, u_por_inter: uPor, isf, hora_inicio: d.hora_inicio, hora_fin: d.hora_fin, nombre: d.nombre });
+        const { [f.id]: _, ...rest } = editing;
+        setEditing(rest);
+      };
+
+      const updateD = (id, k, v) => setDraft({ ...draft, [id]: { ...draft[id], [k]: v } });
+
+      return (
+        <div className="flex flex-col">
+          {/* Header */}
+          <header className="px-page-margin pt-gutter-xl pb-gutter-md flex items-start justify-between gap-gutter-sm flex-col sm:flex-row">
+            <div>
+              <h1 className="font-headline text-headline-md text-light-on-surface">Franjas Horarias</h1>
+              <p className="font-body text-body-md text-light-on-surface-variant">
+                Configura tus ratios, sensibilidad (ISF) y subida por 1g de CHO.
+              </p>
+            </div>
+            {/* DIA selector */}
+            <div className="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low border border-light-outline-variant/60 w-full sm:w-auto">
+              <Icon name="hourglass_top" className="text-light-primary text-title-md" />
+              <label className="flex items-center gap-gutter-xs flex-1">
+                <span className="font-label text-label-md text-light-on-surface-variant">Duración insulina (DIA)</span>
+                <input type="number" step="0.1" min="3" max="5" inputMode="decimal" value={perfil?.dia_horas ?? 3.5}
+                  onChange={(e)=>onSavePerfil({ ...perfil, dia_horas: clamp(parseFloat(e.target.value)||3.5, 3.0, 5.0) })}
+                  className="w-16 rounded-md border border-light-outline-variant bg-light-surface-container-lowest px-gutter-xs py-gutter-xs font-mono text-mono-md tabular-nums text-light-on-surface focus:outline-none"/>
+                <span className="font-label text-label-md text-light-on-surface-variant">h</span>
+              </label>
+            </div>
+          </header>
+
+          {/* Cards */}
+          <main className="px-page-margin flex-1 flex flex-col gap-gutter-md">
+            {franjas.map((f) => {
+              const isEditing = !!editing[f.id];
+              const isActiva = franjaActiva?.id === f.id;
+              const gPU = gPerU(f.u_por_inter);
+              const f1g = factorSubida1g(f.isf, gPU);
+              const d = draft[f.id] || {};
+              return (
+                <article key={f.id} className={cn('rounded-lg bg-light-surface-container-lowest border p-gutter-lg flex flex-col gap-gutter-md fade-up',
+                  isActiva ? 'border-2 border-light-primary' : 'border-light-outline-variant')}>
+                  <header className="flex items-center justify-between gap-gutter-sm">
+                    <div className="flex items-center gap-gutter-md">
+                      <div className={cn('w-10 h-10 rounded-full flex items-center justify-center',
+                        isActiva ? 'bg-light-primary text-light-on-primary' : 'bg-light-surface-container-low text-light-primary')}>
+                        <Icon name={f.icono || 'schedule'} className="text-title-lg" fill={isActiva} />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-gutter-sm">
+                          <h2 className="font-headline text-title-lg text-light-on-surface">{f.nombre}</h2>
+                          {isActiva && <span className="px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-md">Activa</span>}
+                        </div>
+                        {isEditing ? (
+                          <div className="flex items-center gap-gutter-xs mt-gutter-xs">
+                            <input type="time" value={d.hora_inicio} onChange={(e)=>updateD(f.id,'hora_inicio',e.target.value)} className="rounded-sm border border-light-outline-variant bg-light-surface-container-low px-gutter-xs py-gutter-xs font-mono text-mono-md tabular-nums focus:outline-none"/>
+                            <span className="text-light-on-surface-variant">–</span>
+                            <input type="time" value={d.hora_fin} onChange={(e)=>updateD(f.id,'hora_fin',e.target.value)} className="rounded-sm border border-light-outline-variant bg-light-surface-container-low px-gutter-xs py-gutter-xs font-mono text-mono-md tabular-nums focus:outline-none"/>
+                          </div>
+                        ) : (
+                          <p className="font-label text-label-md text-light-on-surface-variant tabular-nums">{f.hora_inicio} – {f.hora_fin === '23:59' ? '00:00' : f.hora_fin}</p>
+                        )}
+                      </div>
+                    </div>
+                    {isEditing ? (
+                      <button type="button" onClick={() => save(f)} className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low text-light-primary font-label text-label-md hover:bg-light-surface-container">
+                        <Icon name="save" className="text-label-lg" /> Guardar
+                      </button>
+                    ) : (
+                      <button type="button" onClick={() => startEdit(f)} className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low text-light-primary font-label text-label-md hover:bg-light-surface-container">
+                        <Icon name="edit" className="text-label-lg" /> Editar
+                      </button>
+                    )}
+                  </header>
+
+                  <div className="grid grid-cols-3 gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant/60">
+                    {/* Ratio comida */}
+                    <div>
+                      <p className="font-label text-label-md text-light-on-surface-variant">Ratio comida</p>
+                      {isEditing ? (
+                        <div className="flex items-center gap-gutter-xs mt-gutter-xs">
+                          <input type="number" step="0.01" inputMode="decimal" value={d.u_por_inter} onChange={(e)=>updateD(f.id,'u_por_inter',e.target.value)}
+                            className="w-full rounded-sm border border-light-primary bg-light-surface-container-low px-gutter-xs py-gutter-xs font-mono text-mono-md tabular-nums text-light-on-surface focus:outline-none"/>
+                          <span className="font-mono text-label-md text-light-on-surface-variant shrink-0">U/15g</span>
+                        </div>
+                      ) : (
+                        <p className="font-mono text-mono-md tabular-nums text-light-on-surface mt-gutter-xs">{fmt(f.u_por_inter,2)} U/15g · 1:{fmt(gPU,2)} g</p>
+                      )}
+                    </div>
+                    {/* ISF */}
+                    <div>
+                      <p className="font-label text-label-md text-light-on-surface-variant">ISF</p>
+                      {isEditing ? (
+                        <input type="number" step="0.1" inputMode="decimal" value={d.isf} onChange={(e)=>updateD(f.id,'isf',e.target.value)}
+                          className="w-full mt-gutter-xs rounded-sm border border-light-primary bg-light-surface-container-low px-gutter-xs py-gutter-xs font-mono text-mono-md tabular-nums text-light-on-surface focus:outline-none"/>
+                      ) : (
+                        <p className="font-mono text-mono-md tabular-nums text-light-on-surface mt-gutter-xs">{fmt(f.isf,0)} mg/dL/U</p>
+                      )}
+                    </div>
+                    {/* 1g CHO */}
+                    <div>
+                      <p className="font-label text-label-md text-light-on-surface-variant">1g CHO</p>
+                      <p className="font-mono text-mono-md tabular-nums text-light-on-surface mt-gutter-xs">+{fmt(f1g,2)} mg/dL</p>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </main>
+        </div>
+      );
+    };
+  </script>
+    window.Bitacora = Bitacora;
+
+  <!-- ====================== PANTALLA 4: BITÁCORA + AUDITORÍA 4h ====================== -->
+  <script type="text/jsx">
+    const { useState, useMemo } = React;
+    const { cn, fmt, todayLabel, timeLabel, gPerU, factorSubida1g, findFranja, estadoAuditoria } = window.__App;
+
+    const ETIQUETA_META = {
+      entreno:       { icon: 'fitness_center', label: 'Entreno' },
+      grasa_proteina:{ icon: 'restaurant_menu', label: 'Alta en grasa' },
+      estres:        { icon: 'sentiment_stressed', label: 'Estrés' }
+    };
+
+    const Bitacora = ({ user, perfil, franjas, bitacora, onSaveLog, onDeleteLog }) => {
+      const [editing4h, setEditing4h] = useState(null);
+      const [val4h, setVal4h] = useState('');
+      const [nuevo, setNuevo] = useState(false);
+      // formulario nuevo registro
+      const [nForm, setNForm] = useState({
+        nombre: '', hora: '', glucosa_inicial: '', cho_gramos: '', insulina: '', etiquetas: []
+      });
+
+      const franjaDeHora = (h) => findFranja(franjas, h);
+
+      const etiquetasBadge = (etiquetas) => (etiquetas || []).map((k) => (
+        <span key={k} className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low text-light-on-surface-variant font-label text-label-md">
+          <Icon name={ETIQUETA_META[k]?.icon || 'label'} className="text-label-lg" /> {ETIQUETA_META[k]?.label || k}
+        </span>
+      ));
+
+      const abrir4h = (log) => { setEditing4h(log.id); setVal4h(String(log.glucosa_inicial || 100)); };
+      const cancelar4h = () => { setEditing4h(null); setVal4h(''); };
+
+      const guardar4h = (log) => {
+        const final = parseFloat(val4h);
+        if (!final || final < 20) return;
+        // ingeniería inversa
+        const franja = franjas.find((f) => f.id === log.franja_id) || franjas.find((f) => f.nombre === log.franja_nombre);
+        const isf = Number(franja?.isf ?? 45);
+        const ajuste = (final - log.glucosa_inicial) / isf;
+        const insReal = Number(log.insulina) + ajuste;
+        const ratioRealU = log.intercambios > 0 ? insReal / log.intercambios : null;
+        const estado = estadoAuditoria(log.glucosa_inicial, final);
+        onSaveLog({ ...log, glucosa_final: final, ajuste_insulina: Number(ajuste.toFixed(2)), ratio_real: ratioRealU ? Number(ratioRealU.toFixed(2)) : null, estado, es_limpio: (log.etiquetas || []).length === 0 });
+        setEditing4h(null); setVal4h('');
+      };
+
+      const toggleEtq = (k) => setNForm((f) => ({ ...f, etiquetas: f.etiquetas.includes(k) ? f.etiquetas.filter((x)=>x!==k) : [...f.etiquetas, k] }));
+
+      const crearRegistro = () => {
+        const hora = nForm.hora || '12:00';
+        const franja = franjaDeHora(hora);
+        const gramos = parseFloat(nForm.cho_gramos) || 0;
+        const intercambios = gramos / 15;
+        const insulina = parseFloat(nForm.insulina) || 0;
+        const glucosaIni = parseFloat(nForm.glucosa_inicial) || 100;
+        const fecha = new Date(); fecha.setHours(hora.split(':')[0], hora.split(':')[1], 0, 0);
+        onSaveLog({
+          fecha_hora: fecha.toISOString(),
+          franja_id: franja?.id || null,
+          franja_nombre: franja?.nombre || '',
+          glucosa_inicial: glucosaIni,
+          cho_gramos: gramos,
+          intercambios: Number(intercambios.toFixed(2)),
+          insulina: insulina,
+          etiquetas: nForm.etiquetas,
+          es_limpio: nForm.etiquetas.length === 0,
+          glucosa_final: null,
+          estado: 'pendiente',
+          fecha_check_4h: new Date(fecha.getTime() + 3.5*3600*1000).toISOString()
+        });
+        setNuevo(false); setNForm({ nombre:'', hora:'', glucosa_inicial:'', cho_gramos:'', insulina:'', etiquetas:[] });
+      };
+
+      const estadoInfo = (s) => ({
+        pendiente:  { cls: 'bg-light-surface-container text-light-on-surface-variant', icon: 'schedule',         txt: 'Pendiente 4h' },
+        en_rango:   { cls: 'bg-light-secondary-container text-light-on-secondary-container', icon: 'check_circle',   txt: 'En rango' },
+        falto:      { cls: 'bg-warning-container text-on-warning-container', icon: 'arrow_upward',     txt: 'Faltó insulina' },
+        sobo:       { cls: 'bg-light-error-container text-light-on-error-container', icon: 'arrow_downward',   txt: 'Sobró insulina' }
+      }[s] || {});
+
+      return (
+        <div className="flex flex-col">
+          <header className="px-page-margin pt-gutter-xl pb-gutter-md flex items-center justify-between gap-gutter-sm">
+            <div>
+              <h1 className="font-headline text-headline-md text-light-on-surface">Bitácora</h1>
+              <p className="font-body text-body-md text-light-on-surface-variant">Revisa tus comidas, contexto y respuesta glucémica a las 4 horas.</p>
+            </div>
+            <button type="button" onClick={() => setNuevo(!nuevo)} className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container">
+              <Icon name={nuevo ? 'close' : 'add'} className="text-title-md" /> {nuevo ? 'Cerrar' : 'Nueva'}
+            </button>
+          </header>
+
+          {nuevo && (
+            <div className="px-page-margin pb-gutter-md">
+              <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md fade-up">
+                <h2 className="font-headline text-title-lg text-light-on-surface">Nueva comida</h2>
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-label text-label-md text-light-on-surface-variant">Descripción (opcional)</span>
+                  <input type="text" value={nForm.nombre} onChange={(e)=>setNForm({...nForm, nombre:e.target.value})} placeholder="Ej. Pechuga con arroz"
+                    className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-sm font-body text-body-md focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                </label>
+                <div className="grid grid-cols-2 gap-gutter-md">
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-light-on-surface-variant">Hora</span>
+                    <input type="time" value={nForm.hora} onChange={(e)=>setNForm({...nForm, hora:e.target.value})}
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums focus:outline-none"/>
+                  </label>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-light-on-surface-variant">Glucosa inicial</span>
+                    <input type="number" inputMode="numeric" value={nForm.glucosa_inicial} onChange={(e)=>setNForm({...nForm, glucosa_inicial:e.target.value})} placeholder="mg/dL"
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums focus:outline-none"/>
+                  </label>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-light-on-surface-variant">Carbohidratos (g)</span>
+                    <input type="number" inputMode="decimal" value={nForm.cho_gramos} onChange={(e)=>setNForm({...nForm, cho_gramos:e.target.value})} placeholder="g"
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums focus:outline-none"/>
+                  </label>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-md text-light-on-surface-variant">Insulina aplicada (U)</span>
+                    <input type="number" step="0.1" inputMode="decimal" value={nForm.insulina} onChange={(e)=>setNForm({...nForm, insulina:e.target.value})} placeholder="U"
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums focus:outline-none"/>
+                  </label>
+                </div>
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-label text-label-md text-light-on-surface-variant">Contexto (opcional · excluye del ratio real)</span>
+                  <div className="flex flex-wrap gap-gutter-sm">
+                    {Object.entries(ETIQUETA_META).map(([k, m]) => (
+                      <button key={k} type="button" onClick={() => toggleEtq(k)}
+                        className={cn('inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full font-label text-label-md border',
+                          nForm.etiquetas.includes(k) ? 'bg-light-primary text-light-on-primary border-light-primary' : 'bg-light-surface-container-low text-light-on-surface-variant border-light-outline-variant/60')}>
+                        <Icon name={m.icon} className="text-label-lg" /> {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button type="button" onClick={crearRegistro} className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md rounded-md bg-light-secondary text-light-on-secondary font-label text-label-lg hover:opacity-90">
+                  <Icon name="save" className="text-title-md" /> Guardar comida
+                </button>
+              </div>
+            </div>
+          )}
+
+          <main className="px-page-margin flex-1 flex flex-col gap-gutter-md">
+            {bitacora.length === 0 && (
+              <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-xl text-center">
+                <Icon name="menu_book" className="text-light-on-surface-variant text-4xl" />
+                <p className="font-body text-body-md text-light-on-surface-variant mt-gutter-md">Aún no hay comidas registradas. Usa la Calculadora o “Nueva” para añadir tu primera comida.</p>
+              </div>
+            )}
+            {bitacora.map((log) => {
+              const st = estadoInfo(log.estado);
+              const franja = franjas.find((f) => f.id === log.franja_id) || {};
+              return (
+                <article key={log.id} className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md fade-up">
+                  <header className="flex items-start justify-between gap-gutter-sm">
+                    <div>
+                      <h2 className="font-body text-title-md text-light-on-surface">{log.nombre || `${log.franja_nombre || 'Comida'}`}</h2>
+                      <p className="font-label text-label-md text-light-on-surface-variant tabular-nums">
+                        {todayLabel(log.fecha_hora)} · {timeLabel(log.fecha_hora)} · {fmt(log.cho_gramos,0)}g CHO · {fmt(log.insulina,1)} U
+                        {log.franja_nombre ? ` · ${log.franja_nombre}` : ''}
+                      </p>
+                    </div>
+                    <span className={cn('status-badge inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full font-label text-label-md shrink-0', st.cls)}>
+                      <Icon name={st.icon} className="text-label-lg" /> {st.txt}
+                    </span>
+                  </header>
+
+                  {(log.etiquetas || []).length > 0 && (
+                    <div className="flex flex-wrap gap-gutter-xs">{etiquetasBadge(log.etiquetas)}</div>
+                  )}
+
+                  {editing4h === log.id ? (
+                    <footer className="pt-gutter-sm border-t border-light-outline-variant/60">
+                      <div className="flex items-center gap-gutter-sm">
+                        <input type="number" inputMode="numeric" value={val4h} onChange={(e)=>setVal4h(e.target.value)} placeholder="mg/dL" aria-label="Glucosa a las 4 horas"
+                          className="flex-1 rounded-md border border-light-primary bg-light-surface-container-low px-gutter-md py-gutter-xs font-mono text-mono-md tabular-nums focus:outline-none"/>
+                        <button type="button" onClick={() => guardar4h(log)} className="px-gutter-md py-gutter-sm rounded-md bg-light-secondary text-light-on-secondary font-label text-label-md">Guardar</button>
+                        <button type="button" onClick={cancelar4h} className="px-gutter-md py-gutter-sm rounded-md bg-light-surface-container text-light-on-surface-variant font-label text-label-md">Cancelar</button>
+                      </div>
+                      <p className="font-label text-label-sm text-light-on-surface-variant mt-gutter-xs">Registra la glucosa 3.5–4 h después de comer para calcular el ratio real observado.</p>
+                    </footer>
+                  ) : log.estado === 'pendiente' ? (
+                    <footer className="pt-gutter-sm border-t border-light-outline-variant/60 flex items-center justify-between gap-gutter-sm">
+                      <span className="font-label text-label-md text-light-on-surface-variant tabular-nums">
+                        Check 4h: {log.fecha_check_4h ? timeLabel(log.fecha_check_4h) : '—'}
+                      </span>
+                      <div className="flex items-center gap-gutter-xs">
+                        <button type="button" onClick={() => onDeleteLog(log.id)} aria-label="Eliminar" className="p-gutter-xs rounded-full text-light-on-surface-variant hover:bg-light-surface-container no-tap">
+                          <Icon name="delete" className="text-title-md" />
+                        </button>
+                        <button type="button" onClick={() => abrir4h(log)} className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container">
+                          <Icon name="add_circle" className="text-title-md" /> Registrar glucosa 4h
+                        </button>
+                      </div>
+                    </footer>
+                  ) : (
+                    <footer className="pt-gutter-sm border-t border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-gutter-sm">
+                      <span className={cn('font-mono text-mono-md tabular-nums', log.estado === 'en_rango' ? 'text-light-secondary' : log.estado === 'falto' ? 'text-warning' : 'text-light-error')}>
+                        4h: {fmt(log.glucosa_final,0)} mg/dL
+                      </span>
+                      <div className="flex items-center gap-gutter-xs">
+                        {log.ratio_real != null && (
+                          <span className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low text-light-on-surface font-mono text-mono-md tabular-nums">
+                            <Icon name="science" className="text-label-lg" /> Ratio real: {fmt(log.ratio_real,2)} U/15g
+                          </span>
+                        )}
+                        <button type="button" onClick={() => onDeleteLog(log.id)} aria-label="Eliminar" className="p-gutter-xs rounded-full text-light-on-surface-variant hover:bg-light-surface-container no-tap">
+                          <Icon name="delete" className="text-title-md" />
+                        </button>
+                      </div>
+                    </footer>
+                  )}
+                </article>
+              );
+            })}
+          </main>
+        </div>
+      );
+    };
+  </script>
+    window.RatioBarChart = RatioBarChart; window.Mapa = Mapa;
+
+  <!-- ====================== PANTALLA 5: MAPA DE SENSIBILIDAD ====================== -->
+  <script type="text/jsx">
+    const { useState, useMemo } = React;
+    const { cn, fmt, gPerU } = window.__App;
+
+    /* ---------- Gráfica de barras agrupadas (SVG nativo) ---------- */
+    const RatioBarChart = ({ data }) => {
+      // data: [{ nombre, configurado, real, alerta }]
+      const W = 320, H = 240, pad = { t: 10, r: 8, b: 28, l: 28 };
+      const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+      const maxV = Math.max(20, ...data.map((d) => Math.max(d.configurado, d.real || 0))) * 1.15;
+      const barW = 10, gap = 4;
+      const groupW = iw / data.length;
+      const y = (v) => pad.t + ih - (v / maxV) * ih;
+      return (
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label="Gráfica de ratio configurado vs real por franja">
+          {/* gridlines */}
+          {[0, 0.25, 0.5, 0.75, 1].map((f, i) => {
+            const yy = pad.t + ih - f * ih;
+            return <line key={i} x1={pad.l} y1={yy} x2={W - pad.r} y2={yy} stroke="#C3C6D0" strokeWidth="1" strokeDasharray="3 3" />;
+          })}
+          {data.map((d, i) => {
+            const x0 = pad.l + i * groupW + (groupW - barW * 2 - gap) / 2;
+            const hC = (d.configurado / maxV) * ih;
+            const hR = d.real != null ? (d.real / maxV) * ih : 0;
+            return (
+              <g key={i}>
+                <rect x={x0} y={y(d.configurado)} width={barW} height={hC} rx="2" fill="#00274E" />
+                {d.real != null ? (
+                  <rect x={x0 + barW + gap} y={y(d.real)} width={barW} height={hR} rx="2" fill={d.alerta ? '#B45309' : '#006A63'} />
+                ) : (
+                  <rect x={x0 + barW + gap} y={pad.t + ih - 2} width={barW} height="2" fill="#C3C6D0" />
+                )}
+                <text x={x0 + barW + gap/2} y={H - 10} textAnchor="middle" fontSize="10" fill="#43474F" fontFamily="Instrument Sans">{d.nombre}</text>
+              </g>
+            );
+          })}
+          {/* eje Y */}
+          <text x={pad.l - 4} y={pad.t + 4} textAnchor="end" fontSize="9" fill="#43474F">{Math.round(maxV)}</text>
+          <text x={pad.l - 4} y={pad.t + ih + 2} textAnchor="end" fontSize="9" fill="#43474F">0</text>
+        </svg>
+      );
+    };
+
+    const Mapa = ({ user, perfil, franjas, bitacora }) => {
+      // Ratio real promedio (g/U) por franja, solo registros limpios con ratio_real
+      const stats = useMemo(() => {
+        const map = {};
+        franjas.forEach((f) => {
+          const limpios = bitacora.filter((b) => b.franja_id === f.id && b.es_limpio && b.ratio_real != null && b.estado !== 'pendiente');
+          const ratioRealU = limpios.length ? limpios.reduce((s,b)=>s + Number(b.ratio_real),0) / limpios.length : null;
+          const gPUConf = gPerU(f.u_por_inter);     // g cubiertos por 1U (mayor = más sensible)
+          const gPUReal = ratioRealU != null ? 15 / ratioRealU : null;
+          map[f.id] = {
+            franja: f,
+            n: limpios.length,
+            gPUConf,
+            gPUReal,
+            ratioRealU
+          };
+        });
+        return map;
+      }, [franjas, bitacora]);
+
+      // franja más sensible (mayor g/U real) con al menos 3 limpios
+      const masSensible = useMemo(() => {
+        const cand = Object.values(stats).filter((s) => s.n >= 3 && s.gPUReal != null);
+        if (!cand.length) return null;
+        return cand.reduce((a,b) => (b.gPUReal > a.gPUReal ? b : a));
+      }, [stats]);
+
+      // franja con mayor resistencia (menor g/U real)
+      const masResistente = useMemo(() => {
+        const cand = Object.values(stats).filter((s) => s.n >= 3 && s.gPUReal != null);
+        if (!cand.length) return null;
+        return cand.reduce((a,b) => (b.gPUReal < a.gPUReal ? b : a));
+      }, [stats]);
+
+      const chartData = useMemo(() => franjas.map((f) => {
+        const s = stats[f.id];
+        return {
+          nombre: f.nombre.length > 8 ? f.nombre.slice(0,7) + '.' : f.nombre,
+          configurado: Number(s.gPUConf.toFixed(2)),
+          real: s.gPUReal != null ? Number(s.gPUReal.toFixed(2)) : null,
+          alerta: s.n >= 3 && s.gPUReal != null && Math.abs(s.gPUReal - s.gPUConf) / s.gPUConf > 0.10
+        };
+      }), [franjas, stats]);
+
+      return (
+        <div className="flex flex-col">
+          <header className="px-page-margin pt-gutter-xl pb-gutter-md flex flex-col gap-gutter-xs">
+            <h1 className="font-headline text-headline-md text-light-on-surface">Mapa de Sensibilidad</h1>
+            <p className="font-body text-body-md text-light-on-surface-variant">
+              Compara tu ratio configurado (g/U) frente al ratio real observado a las 4 h. Últimos {bitacora.filter(b=>b.es_limpio).length} registros limpios.
+            </p>
+          </header>
+
+          <main className="px-page-margin flex-1 flex flex-col gap-gutter-lg">
+            {/* Gráfica Recharts */}
+            <article className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-lg fade-up">
+              <header className="flex items-center justify-between gap-gutter-sm">
+                <h2 className="font-headline text-title-lg text-light-on-surface">Ratio por franja (g / U)</h2>
+                <span className="font-label text-label-md text-light-on-surface-variant">14 días</span>
+              </header>
+              <div className="flex items-center gap-gutter-lg">
+                <div className="flex items-center gap-gutter-xs">
+                  <span className="w-3 h-3 rounded-sm bg-light-primary inline-block" />
+                  <span className="font-label text-label-md text-light-on-surface-variant">Configurado</span>
+                </div>
+                <div className="flex items-center gap-gutter-xs">
+                  <span className="w-3 h-3 rounded-sm bg-light-secondary inline-block" />
+                  <span className="font-label text-label-md text-light-on-surface-variant">Real observado</span>
+                </div>
+              </div>
+
+              <div style={{ width: '100%' }}>
+                <RatioBarChart data={chartData} />
+              </div>
+
+              {/* Tarjetas por franja */}
+              <div className="grid grid-cols-1 gap-gutter-md">
+                {franjas.map((f) => {
+                  const s = stats[f.id];
+                  const diffPct = (s.gPUReal != null && s.gPUConf > 0) ? ((s.gPUConf - s.gPUReal) / s.gPUConf) * 100 : null;
+                  // diffPct > 0 = real menor g/U = más resistencia
+                  const vsSensible = (masSensible && s.gPUReal != null && masSensible.gPUReal > 0)
+                    ? Math.round(((masSensible.gPUReal - s.gPUReal) / masSensible.gPUReal) * 100) : null;
+                  return (
+                    <div key={f.id} className={cn('rounded-md p-gutter-md border flex flex-col gap-gutter-xs',
+                      s.n >= 3 && s.gPUReal != null && Math.abs(s.gPUReal - s.gPUConf) / s.gPUConf > 0.10 ? 'border-warning bg-warning-container/40' : 'border-light-outline-variant/60 bg-light-surface-container-low')}>
+                      <div className="flex items-center justify-between gap-gutter-sm">
+                        <div className="flex items-center gap-gutter-sm">
+                          <div className="w-8 h-8 rounded-full bg-light-surface-container-lowest flex items-center justify-center text-light-primary">
+                            <Icon name={f.icono} className="text-title-md" />
+                          </div>
+                          <div>
+                            <h3 className="font-headline text-title-md text-light-on-surface">{f.nombre}</h3>
+                            <p className="font-label text-label-md text-light-on-surface-variant">{f.hora_inicio} – {f.hora_fin === '23:59' ? '00:00' : f.hora_fin}</p>
+                          </div>
+                        </div>
+                        <span className={cn('inline-flex items-center px-gutter-sm py-gutter-xs rounded-full font-label text-label-md',
+                          s.n >= 3 ? 'bg-light-secondary-container text-light-on-secondary-container' : 'bg-light-surface-container text-light-on-surface-variant')}>
+                          {s.n} {s.n === 1 ? 'limpio' : 'limpios'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-gutter-sm">
+                        <div>
+                          <p className="font-label text-label-sm text-light-on-surface-variant">Configurado</p>
+                          <p className="font-mono text-mono-md tabular-nums text-light-on-surface">{fmt(s.gPUConf,2)} g/U</p>
+                        </div>
+                        <div>
+                          <p className="font-label text-label-sm text-light-on-surface-variant">Real</p>
+                          <p className={cn('font-mono text-mono-md tabular-nums', s.gPUReal == null ? 'text-light-on-surface-variant' : (s.n>=3 && Math.abs(s.gPUReal - s.gPUConf)/s.gPUConf > 0.10 ? 'text-warning' : 'text-light-secondary'))}>
+                            {s.gPUReal != null ? `${fmt(s.gPUReal,2)} g/U` : '—'}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="font-label text-label-sm text-light-on-surface-variant">Δ vs sensible</p>
+                          <p className="font-mono text-mono-md tabular-nums text-light-on-surface">
+                            {vsSensible != null ? `+${vsSensible}%` : '—'}
+                          </p>
+                        </div>
+                      </div>
+                      {s.n >= 3 && diffPct != null && Math.abs(diffPct) > 10 && (
+                        <p className="font-label text-label-md text-on-warning-container flex items-center gap-gutter-xs">
+                          <Icon name="warning" className="text-label-lg" />
+                          {diffPct > 0
+                            ? `+${Math.round(diffPct)}% más resistencia de lo configurado${masSensible ? ` vs ${masSensible.franja.nombre}` : ''}.`
+                            : `${Math.round(Math.abs(diffPct))}% más sensibilidad de lo configurado. Revisa tu ratio.`}
+                        </p>
+                      )}
+                      {s.n < 3 && (
+                        <p className="font-label text-label-sm text-light-on-surface-variant">Necesitas al menos 3 registros limpios para activar la alerta.</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </article>
+
+            {/* Highlight cards */}
+            <section className="grid grid-cols-1 gap-gutter-md">
+              {masResistente && (
+                <article className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex items-start gap-gutter-md fade-up">
+                  <div className="w-10 h-10 rounded-full bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
+                    <Icon name="trending_down" className="text-title-lg" />
+                  </div>
+                  <div className="flex flex-col gap-gutter-xs">
+                    <h3 className="font-body text-title-md text-light-on-surface">Mayor resistencia: {masResistente.franja.nombre}</h3>
+                    <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
+                      Tu ratio real promedio es <strong className="font-mono text-light-on-surface">1:{fmt(masResistente.gPUReal,1)} g</strong> frente al <strong className="font-mono text-light-on-surface">1:{fmt(masResistente.gPUConf,1)} g</strong> configurado ({masResistente.franja.hora_inicio}–{masResistente.franja.hora_fin === '23:59' ? '00:00' : masResistente.franja.hora_fin}).
+                    </p>
+                  </div>
+                </article>
+              )}
+              {masSensible && (
+                <article className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex items-start gap-gutter-md fade-up">
+                  <div className="w-10 h-10 rounded-full bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                    <Icon name="trending_up" className="text-title-lg" />
+                  </div>
+                  <div className="flex flex-col gap-gutter-xs">
+                    <h3 className="font-body text-title-md text-light-on-surface">Mayor sensibilidad: {masSensible.franja.nombre}</h3>
+                    <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
+                      Tu ratio real sube a <strong className="font-mono text-light-secondary">1:{fmt(masSensible.gPUReal,1)} g</strong> frente al <strong className="font-mono text-light-on-surface">1:{fmt(masSensible.gPUConf,1)} g</strong> configurado ({masSensible.franja.hora_inicio}–{masSensible.franja.hora_fin === '23:59' ? '00:00' : masSensible.franja.hora_fin}).
+                    </p>
+                  </div>
+                </article>
+              )}
+            </section>
+          </main>
+        </div>
+      );
+    };
+  </script>
+    window.AppShell = AppShell;
+
+  <!-- ====================== APP SHELL + ESTADO GLOBAL ====================== -->
+  <script type="text/jsx">
+    const { useState, useEffect, useCallback } = React;
+    const { DB, nowTime, gPerU, factorSubida1g, calcIOB, preBolusMin, estadoAuditoria, clamp, fmt } = window.__App;
+
+    const AppShell = ({ session }) => {
+      const [tab, setTab] = useState('calculadora');
+      const [perfil, setPerfil] = useState(null);
+      const [franjas, setFranjas] = useState([]);
+      const [bitacora, setBitacora] = useState([]);
+      const [loading, setLoading] = useState(true);
+      const [toast, setToast] = useState(null);
+
+      const uid = session?.user?.id || session?.user?.id;
+
+      const showToast = (msg, kind = 'success') => {
+        setToast({ msg, kind });
+        setTimeout(() => setToast(null), 2600);
+      };
+
+      const loadAll = useCallback(async () => {
+        setLoading(true);
+        try {
+          const [p, f, b] = await Promise.all([
+            DB.getPerfil(uid),
+            DB.getFranjas(uid),
+            DB.getBitacora(uid)
+          ]);
+          setPerfil(p);
+          setFranjas(f);
+          setBitacora(b);
+        } catch (e) {
+          showToast('No se pudieron cargar tus datos: ' + e.message, 'error');
+        } finally {
+          setLoading(false);
+        }
+      }, [uid]);
+
+      useEffect(() => { loadAll(); }, [loadAll]);
+
+      // ---- handlers ----
+      const onChangeUnidad = async (m) => {
+        const np = { ...perfil, unidad_cho: m };
+        setPerfil(np);
+        try { await DB.savePerfil(uid, np); } catch (e) { showToast('No se guardó la unidad: ' + e.message, 'error'); }
+      };
+
+      const onSavePerfil = async (np) => {
+        setPerfil(np);
+        try { await DB.savePerfil(uid, np); showToast('Perfil actualizado'); } catch (e) { showToast('Error: ' + e.message, 'error'); }
+      };
+
+      const onSaveFranja = async (f) => {
+        try {
+          const saved = await DB.saveFranja(uid, f);
+          setFranjas((prev) => {
+            const i = prev.findIndex((x) => x.id === saved.id);
+            if (i >= 0) { const c = [...prev]; c[i] = saved; return c; }
+            return [...prev, saved].sort((a,b)=>a.posicion-b.posicion);
+          });
+          showToast('Franja guardada');
+        } catch (e) { showToast('Error: ' + e.message, 'error'); }
+      };
+
+      const onSaveLog = async (row) => {
+        try {
+          const saved = await DB.saveBitacora(uid, row);
+          setBitacora((prev) => {
+            const i = prev.findIndex((x) => x.id === saved.id);
+            if (i >= 0) { const c = [...prev]; c[i] = saved; return c; }
+            return [saved, ...prev];
+          });
+          showToast(saved.estado === 'pendiente' ? 'Comida guardada. Recuerda medir a las 4 h.' : 'Registro actualizado');
+        } catch (e) { showToast('Error: ' + e.message, 'error'); }
+      };
+
+      const onDeleteLog = async (id) => {
+        if (!confirm('¿Eliminar este registro?')) return;
+        await DB.deleteBitacora(uid, id);
+        setBitacora((prev) => prev.filter((b) => b.id !== id));
+        showToast('Registro eliminado');
+      };
+
+      const onLogout = async () => {
+        await DB.signOut();
+        location.reload();
+      };
+
+      if (loading) {
+        return (
+          <div className="min-h-screen flex flex-col items-center justify-center gap-gutter-md">
+            <div className="w-12 h-12 rounded-full border-4 border-light-primary/20 border-t-light-primary animate-spin" />
+            <p className="font-label text-label-md text-light-on-surface-variant">Cargando tus datos…</p>
+          </div>
+        );
+      }
+
+      return (
+        <div className="min-h-screen max-w-md mx-auto flex flex-col pb-24">
+          <InstallBanner demoMode={window.__App.DEMO_MODE} onLogout={onLogout} user={session?.user} />
+          <div className="flex-1">
+            {tab === 'calculadora' && <Calculadora user={session?.user} perfil={perfil} franjas={franjas} bitacora={bitacora} onSaveLog={onSaveLog} onChangeUnidad={onChangeUnidad} />}
+            {tab === 'franjas' && <Franjas user={session?.user} perfil={perfil} franjas={franjas} onSaveFranja={onSaveFranja} onSavePerfil={onSavePerfil} />}
+            {tab === 'bitacora' && <Bitacora user={session?.user} perfil={perfil} franjas={franjas} bitacora={bitacora} onSaveLog={onSaveLog} onDeleteLog={onDeleteLog} />}
+            {tab === 'mapa' && <Mapa user={session?.user} perfil={perfil} franjas={franjas} bitacora={bitacora} />}
+          </div>
+          {/* Footer disclaimer dentro de la app */}
+          <footer className="px-page-margin py-gutter-md text-center">
+            <p className="font-label text-label-md text-light-on-surface-variant">
+              🩺 GlucoFit es educativo. No sustituye el criterio de tu médico o endocrinólogo.
+            </p>
+          </footer>
+          <BottomNav current={tab} onNavigate={setTab} />
+
+          {toast && (
+            <div className={cn('fixed bottom-24 inset-x-0 z-40 mx-auto max-w-md px-page-margin',
+              toast.kind === 'error' ? 'text-light-on-error-container' : 'text-light-on-secondary-container')}>
+              <div className={cn('rounded-md px-gutter-md py-gutter-sm font-label text-label-md shadow-lg',
+                toast.kind === 'error' ? 'bg-light-error-container' : 'bg-light-secondary-container')}>
+                {toast.msg}
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    /* ---------- Root App: gestiona sesión ---------- */
+    const App = () => {
+      const [session, setSession] = useState(null);
+      const [checking, setChecking] = useState(true);
+
+      useEffect(() => {
+        let unsub = () => {};
+        (async () => {
+          try {
+            const s = await DB.getSession();
+            setSession(s);
+          } finally {
+            setChecking(false);
+          }
+          unsub = DB.onAuth((s) => setSession(s));
+        })();
+        return () => unsub();
+      }, []);
+
+      if (checking) {
+        return (
+          <div className="min-h-screen flex flex-col items-center justify-center gap-gutter-md">
+            <div className="w-12 h-12 rounded-full border-4 border-light-primary/20 border-t-light-primary animate-spin" />
+            <p className="font-label text-label-md text-light-on-surface-variant">Iniciando GlucoFit…</p>
+          </div>
+        );
+      }
+      if (!session) return <LoginScreen onAuthed={() => DB.getSession().then(setSession)} />;
+      return <AppShell session={session} />;
+    };
+
+    /* ---------- mount ---------- */
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+
+    /* ---------- self-test de criterios de aceptación (consola) ---------- */
+    (function selfTest() {
+      const { gPerU, factorSubida1g, preBolusMin, calcIOB, estadoAuditoria } = window.__App;
+      const results = [];
+      const assert = (name, got, want) => results.push({ name, got, want, ok: String(got) === String(want) });
+      // 2a: Rescate hipo 10 g
+      const isf = 45, gPU = gPerU(1.5); // 1U:10g → uPorInter = 15/10 = 1.5
+      const f1g = factorSubida1g(isf, gPU);  // 45/10 = 4.5
+      const hipo = Math.round((110 - 65) / f1g);
+      assert('Rescate Hipo 65→110 con ISF 45 y ratio 1:10 = 10 g', hipo, 10);
+      // 2b: 2 intercambios (30g) + 8 U → 4.0 U/intercambio y 3.75 g/U
+      const uInter = 8 / 2;
+      const gPerUnit = gPerU(uInter);
+      assert('2 inter (30g) + 8 U → 4.0 U/intercambio', uInter.toFixed(1), '4.0');
+      assert('2 inter (30g) + 8 U → 3.75 g/U', gPerUnit.toFixed(2), '3.75');
+      // 3: pre-bolus
+      assert('Pre-bolus 175 → 17 min', preBolusMin(175), 17);
+      assert('Pre-bolus 200 → 20 min', preBolusMin(200), 20);
+      assert('Pre-bolus 120 → 15 min', preBolusMin(120), 15);
+      // 5: IOB 8 U con DIA 4h, 2h después → 4 U
+      const logs = [{ fecha_hora: new Date(Date.now() - 2*3600*1000).toISOString(), insulina: 8 }];
+      const iob = calcIOB(logs, 4);
+      assert('IOB 8U DIA 4h 2h después → 4 U', iob.toFixed(2), '4.00');
+      // print
+      console.groupCollapsed('%c[GlucoFit] Self-test de aceptación', 'color:#00274E;font-weight:600');
+      results.forEach((r) => console.log(r.ok ? '✅' : '❌', r.name, '→', r.got, r.ok ? '' : `(esperado ${r.want})`));
+      console.log('Resumen:', results.filter(r=>r.ok).length + '/' + results.length, 'pasaron');
+      console.groupEnd();
+    })();
+
+    /* ---------- registrar service worker ---------- */
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW no registrado:', e));
+      });
+    }
+  </script>
+    window.App = App;
+</body>
+</html>
