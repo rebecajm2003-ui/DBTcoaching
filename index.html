@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#00274E" />
-  <meta name="description" content="GlucoFit · Herramienta educativa DT1 y coaching fitness. No sustituye el criterio de tu médico o endocrinólogo." />
+  <meta name="description" content="DBTcoaching · Herramienta educativa DT1 y coaching fitness. No sustituye el criterio de tu médico o endocrinólogo." />
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" href="./icon-192.png" />
-  <title>GlucoFit · DT1 Coaching</title>
+  <title>DBTcoaching</title>
 
   <!-- Tailwind + forms -->
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
@@ -70,14 +70,11 @@
     .material-symbols-outlined,.material-symbols-rounded,.material-symbols-sharp,.material-icons{display:inline-block;width:1em;height:1em;line-height:1!important;box-sizing:content-box;overflow:hidden;white-space:nowrap;direction:ltr;vertical-align:middle}
     html,body,#root{height:100%}
     body{margin:0;background:#F9F9FE;color:#1A1C1F;font-family:"Instrument Sans",sans-serif;-webkit-font-smoothing:antialiased}
-    /* Botones táctiles mínimo 44px */
     button,a[role=tab],a[href]{min-height:44px}
     button[aria-label]{min-height:44px}
-    .no-tap{min-height:0}
-    /* Scroll suave y sin overflow horizontal */
+    .no-tap{min-height:0!important}
     #root{overflow-x:hidden}
     [hidden]{display:none!important}
-    /* Animación entrada tarjetas */
     @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
     .fade-up{animation:fadeUp .22s cubic-bezier(0.2,0,0,1)}
   </style>
@@ -85,19 +82,12 @@
 <body class="bg-light-surface text-light-on-surface font-body antialiased">
   <div id="root"></div>
 
-  <!-- React + Babel + Supabase + Recharts (CDN, sin paso de build) -->
+  <!-- React + Babel + Supabase (CDN, sin paso de build) -->
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <!-- Reconfigurar preset react de Babel: runtime "classic" (React.createElement) en lugar de
-       "automatic" (import from "react/jsx-runtime") que falla en scripts classic no-module.
-       Desactivamos el procesamiento automático de script tags y lo hacemos manualmente con las
-       opciones correctas, para asegurar runtime: 'classic'. -->
   <script>
     (function () {
-      // Procesar todos los script[type="text/jsx"] en orden, con runtime classic.
-      // Usamos type="text/jsx" (no "text/babel") para que Babel standalone no los
-      // auto-transforme con runtime "automatic" (que inserta imports ESM y falla).
       function runScripts() {
         var scripts = document.querySelectorAll('script[type="text/jsx"]');
         var i = 0;
@@ -133,16 +123,540 @@
       }
     })();
   </script>
-  <!-- Supabase JS UMD build (expone window.supabase) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <!-- La gráfica del Mapa se dibuja con SVG nativo (sin dependencias, respeta el diseño original) -->
 
-  <!-- ====================== CONFIG + HELPERS ====================== -->
+  <!-- ====================== MOTOR MATEMÁTICO IOB (SEPARADO DE UI) ====================== -->
+  <script>
+    (function () {
+      /**
+       * Motor determinista de estimación de Insulina Activa (IOB) y Actividad Farmacodinámica.
+       * Modelo exponencial generalizado inspirado en OpenAPS con retraso explícito de inicio (O)
+       * y sin singularidad cuando el pico (P) está en la mitad del intervalo [O, T].
+       *
+       * ADVERTENCIA: Esta adaptación no es la implementación oficial de OpenAPS y requiere
+       * validación clínica independiente. Uso exclusivamente educativo y experimental.
+       */
+      const CURVE_VERSION = '1.0.0-edu-exp';
+
+      const INSULIN_PROFILES = Object.freeze({
+        ultrarrapida: Object.freeze({
+          type: 'ultrarrapida',
+          label: 'Insulina ultrarrápida',
+          onsetMinutes: 10,
+          peakMinutes: 90,
+          diaMinutes: 210,
+          rangeNote: 'Inicio 10 min · Pico 60–120 min · Duración 180–240 min',
+          curveVersion: CURVE_VERSION
+        }),
+        rapida: Object.freeze({
+          type: 'rapida',
+          label: 'Insulina rápida/regular',
+          onsetMinutes: 30,
+          peakMinutes: 150,
+          diaMinutes: 300,
+          rangeNote: 'Inicio 30 min · Pico 120–180 min · Duración 240–360 min',
+          curveVersion: CURVE_VERSION
+        })
+      });
+
+      function getInsulinProfile(type) {
+        const key = String(type || '').toLowerCase();
+        if (key === 'rapida' || key === 'regular' || key === 'rápida/regular') {
+          return { ...INSULIN_PROFILES.rapida };
+        }
+        return { ...INSULIN_PROFILES.ultrarrapida };
+      }
+
+      function validateInsulinProfile(profile) {
+        if (!profile || typeof profile !== 'object') {
+          return { valid: false, error: 'Perfil de insulina ausente.' };
+        }
+        const O = Number(profile.onsetMinutes);
+        const P = Number(profile.peakMinutes);
+        const T = Number(profile.diaMinutes);
+        if (!Number.isFinite(O) || !Number.isFinite(P) || !Number.isFinite(T)) {
+          return { valid: false, error: 'Parámetros de perfil no numéricos.' };
+        }
+        if (!(0 <= O && O < P && P < T)) {
+          return { valid: false, error: `Restricción violada (0 <= O < P < T): O=${O}, P=${P}, T=${T}` };
+        }
+        return { valid: true, O, P, T };
+      }
+
+      function calculateElapsedMinutes(injectionTimestamp, nowMs = Date.now()) {
+        if (!injectionTimestamp) return NaN;
+        const injMs = typeof injectionTimestamp === 'number'
+          ? injectionTimestamp
+          : Date.parse(String(injectionTimestamp));
+        const refMs = typeof nowMs === 'number'
+          ? nowMs
+          : Date.parse(String(nowMs));
+        if (!Number.isFinite(injMs) || !Number.isFinite(refMs)) return NaN;
+        return (refMs - injMs) / 60000.0;
+      }
+
+      // Función de actividad no normalizada g(x) = x * (L - x) * exp(-k * x) para 0 < x < L
+      function rawActivityG(x, L, k) {
+        if (x <= 0 || x >= L) return 0.0;
+        const exponent = Math.max(-700, Math.min(700, -k * x));
+        return x * (L - x) * Math.exp(exponent);
+      }
+
+      // Cuadratura de Simpson compuesta en [a, b] con n subintervalos pares
+      function simpsonIntegrate(fn, a, b, n = 2000) {
+        if (b <= a) return 0.0;
+        const steps = n % 2 === 0 ? n : n + 1;
+        const h = (b - a) / steps;
+        let sum = fn(a) + fn(b);
+        for (let i = 1; i < steps; i++) {
+          const x = a + i * h;
+          sum += (i % 2 === 0 ? 2.0 : 4.0) * fn(x);
+        }
+        return (h / 3.0) * sum;
+      }
+
+      // Caché de curvas precalculadas por perfil (O, P, T, curveVersion)
+      const curveCache = new Map();
+
+      function calculateNormalizationConstant(O, P, T) {
+        const val = validateInsulinProfile({ onsetMinutes: O, peakMinutes: P, diaMinutes: T });
+        if (!val.valid) throw new Error(val.error);
+        const L = T - O;
+        const p = P - O;
+        const k = (1.0 / p) - (1.0 / (L - p));
+        return simpsonIntegrate((u) => rawActivityG(u, L, k), 0.0, L, 2000);
+      }
+
+      function getPrecomputedCurve(profile) {
+        const val = validateInsulinProfile(profile);
+        if (!val.valid) throw new Error(val.error);
+        const { O, P, T } = val;
+        const ver = profile.curveVersion || CURVE_VERSION;
+        const cacheKey = `${ver}:${O}:${P}:${T}`;
+        if (curveCache.has(cacheKey)) return curveCache.get(cacheKey);
+
+        const L = T - O;
+        const p = P - O;
+        const k = (1.0 / p) - (1.0 / (L - p));
+        const gFn = (u) => rawActivityG(u, L, k);
+
+        // Tabla de alta resolución cada 0.5 minutos con integración de Simpson por panel
+        const step = 0.5;
+        const numPanels = Math.ceil(L / step);
+        const actualStep = L / numPanels;
+        const panelIntegrals = new Float64Array(numPanels);
+        let Z = 0.0;
+
+        for (let i = 0; i < numPanels; i++) {
+          const a = i * actualStep;
+          const b = (i + 1) * actualStep;
+          const area = simpsonIntegrate(gFn, a, b, 8);
+          panelIntegrals[i] = area;
+          Z += area;
+        }
+
+        if (!Number.isFinite(Z) || Z <= 0) {
+          throw new Error('Constante de normalización Z inválida.');
+        }
+
+        const remFractionGrid = new Float64Array(numPanels + 1);
+        remFractionGrid[numPanels] = 0.0;
+        let acc = 0.0;
+        for (let i = numPanels - 1; i >= 0; i--) {
+          acc += panelIntegrals[i];
+          remFractionGrid[i] = Math.min(1.0, Math.max(0.0, acc / Z));
+        }
+        remFractionGrid[0] = 1.0;
+
+        const entry = { O, P, T, L, p, k, Z, step: actualStep, numPanels, remFractionGrid, gFn };
+        curveCache.set(cacheKey, entry);
+        return entry;
+      }
+
+      function calculateIOBFraction(t, profile) {
+        const curve = getPrecomputedCurve(profile);
+        if (!Number.isFinite(t) || t < 0) return NaN;
+        if (t < curve.O) return 1.0;
+        if (t >= curve.T) return 0.0;
+
+        const x = t - curve.O;
+        if (x <= 0.0) return 1.0;
+        if (x >= curve.L) return 0.0;
+
+        const idx = Math.min(curve.numPanels - 1, Math.floor(x / curve.step));
+        const x0 = idx * curve.step;
+        const partialArea = simpsonIntegrate(curve.gFn, x0, x, 4);
+        const frac = curve.remFractionGrid[idx] - (partialArea / curve.Z);
+        return Math.min(1.0, Math.max(0.0, frac));
+      }
+
+      function calculateSingleInjectionIOB(injection, nowMs = Date.now()) {
+        if (!injection || typeof injection !== 'object') {
+          return { valid: false, error: 'Registro inválido' };
+        }
+        const dose = Number(injection.dose);
+        if (!Number.isFinite(dose) || dose <= 0 || dose > 200) {
+          return { valid: false, error: 'Dosis inválida' };
+        }
+        const profile = {
+          type: injection.insulinType,
+          onsetMinutes: Number(injection.onsetMinutes),
+          peakMinutes: Number(injection.peakMinutes),
+          diaMinutes: Number(injection.diaMinutes),
+          curveVersion: injection.curveVersion || CURVE_VERSION
+        };
+        const pVal = validateInsulinProfile(profile);
+        if (!pVal.valid) return { valid: false, error: pVal.error };
+
+        const t = calculateElapsedMinutes(injection.injectionTimestamp, nowMs);
+        if (!Number.isFinite(t)) return { valid: false, error: 'Fecha/hora inválida' };
+        if (t < 0) {
+          return { valid: false, temporalInconsistency: true, error: 'Hora futura detectada (inconsistencia temporal)' };
+        }
+
+        const frac = calculateIOBFraction(t, profile);
+        if (!Number.isFinite(frac)) return { valid: false, error: 'Error en cálculo de fracción' };
+
+        const iob = Math.min(dose, Math.max(0.0, dose * frac));
+        const remainingMinutes = Math.max(0.0, pVal.T - t);
+
+        return {
+          valid: true,
+          iob,
+          fraction: frac,
+          elapsedMinutes: t,
+          remainingMinutes,
+          isActive: t < pVal.T
+        };
+      }
+
+      function calculateSingleInjectionActivity(injection, nowMs = Date.now()) {
+        if (!injection || typeof injection !== 'object') {
+          return { valid: false, error: 'Registro inválido' };
+        }
+        const dose = Number(injection.dose);
+        if (!Number.isFinite(dose) || dose <= 0 || dose > 200) {
+          return { valid: false, error: 'Dosis inválida' };
+        }
+        const profile = {
+          type: injection.insulinType,
+          onsetMinutes: Number(injection.onsetMinutes),
+          peakMinutes: Number(injection.peakMinutes),
+          diaMinutes: Number(injection.diaMinutes),
+          curveVersion: injection.curveVersion || CURVE_VERSION
+        };
+        const pVal = validateInsulinProfile(profile);
+        if (!pVal.valid) return { valid: false, error: pVal.error };
+
+        const t = calculateElapsedMinutes(injection.injectionTimestamp, nowMs);
+        if (!Number.isFinite(t)) return { valid: false, error: 'Fecha/hora inválida' };
+        if (t < 0) {
+          return { valid: false, temporalInconsistency: true, error: 'Inconsistencia temporal' };
+        }
+        if (t <= pVal.O || t >= pVal.T) {
+          return { valid: true, activityPerMin: 0.0, activityPerHour: 0.0, elapsedMinutes: t };
+        }
+
+        const curve = getPrecomputedCurve(profile);
+        const x = t - curve.O;
+        const fx = curve.gFn(x) / curve.Z;
+        const activityPerMin = Math.max(0.0, dose * fx);
+        if (!Number.isFinite(activityPerMin)) {
+          return { valid: false, error: 'Error numérico en actividad' };
+        }
+        return {
+          valid: true,
+          activityPerMin,
+          activityPerHour: activityPerMin * 60.0,
+          elapsedMinutes: t
+        };
+      }
+
+      function calculateTotalIOB(injections, nowMs = Date.now()) {
+        if (!Array.isArray(injections) || injections.length === 0) {
+          return {
+            status: 'no_records',
+            totalIOB: 0.0,
+            activeCount: 0,
+            inconsistentCount: 0,
+            errorCount: 0,
+            details: []
+          };
+        }
+        let totalIOB = 0.0;
+        let activeCount = 0;
+        let inconsistentCount = 0;
+        let errorCount = 0;
+        const details = [];
+
+        for (const inj of injections) {
+          const res = calculateSingleInjectionIOB(inj, nowMs);
+          details.push({ injection: inj, ...res });
+          if (!res.valid) {
+            if (res.temporalInconsistency) inconsistentCount++;
+            else errorCount++;
+            continue;
+          }
+          totalIOB += res.iob;
+          if (res.isActive) activeCount++;
+        }
+
+        if (errorCount > 0 && activeCount === 0 && totalIOB === 0) {
+          return { status: 'unavailable', totalIOB: NaN, activeCount, inconsistentCount, errorCount, details };
+        }
+        if (!Number.isFinite(totalIOB) || totalIOB < 0) {
+          return { status: 'unavailable', totalIOB: NaN, activeCount, inconsistentCount, errorCount, details };
+        }
+
+        return {
+          status: errorCount > 0 || inconsistentCount > 0 ? 'partial' : 'ok',
+          totalIOB,
+          activeCount,
+          inconsistentCount,
+          errorCount,
+          details
+        };
+      }
+
+      function calculateTotalInsulinActivity(injections, nowMs = Date.now()) {
+        if (!Array.isArray(injections) || injections.length === 0) {
+          return { status: 'no_records', totalActivityPerMin: 0.0, totalActivityPerHour: 0.0, details: [] };
+        }
+        let totalPerMin = 0.0;
+        let validAny = false;
+        let errorCount = 0;
+        const details = [];
+
+        for (const inj of injections) {
+          const res = calculateSingleInjectionActivity(inj, nowMs);
+          details.push({ injection: inj, ...res });
+          if (!res.valid) {
+            if (!res.temporalInconsistency) errorCount++;
+            continue;
+          }
+          validAny = true;
+          totalPerMin += res.activityPerMin;
+        }
+
+        if (errorCount > 0 && !validAny) {
+          return { status: 'unavailable', totalActivityPerMin: NaN, totalActivityPerHour: NaN, details };
+        }
+        return {
+          status: errorCount > 0 ? 'partial' : 'ok',
+          totalActivityPerMin: totalPerMin,
+          totalActivityPerHour: totalPerMin * 60.0,
+          details
+        };
+      }
+
+      function generateIOBCurve(injections, nowMs = Date.now(), windowBeforeMin = 120, windowAfterMin = 240, stepMin = 5) {
+        const points = [];
+        const validInjs = (injections || []).filter((inj) => {
+          const t = calculateElapsedMinutes(inj.injectionTimestamp, nowMs);
+          return Number.isFinite(t) && t >= 0 && t <= Number(inj.diaMinutes) + windowBeforeMin;
+        });
+
+        for (let offset = -windowBeforeMin; offset <= windowAfterMin; offset += stepMin) {
+          const sampleMs = nowMs + offset * 60000;
+          let total = 0.0;
+          const perInjection = validInjs.map((inj) => {
+            const tAtSample = calculateElapsedMinutes(inj.injectionTimestamp, sampleMs);
+            if (!Number.isFinite(tAtSample) || tAtSample < 0) return { id: inj.id, value: 0.0 };
+            const r = calculateSingleInjectionIOB(inj, sampleMs);
+            const v = r.valid ? r.iob : 0.0;
+            total += v;
+            return { id: inj.id, value: v };
+          });
+          points.push({ offsetMin: offset, timestampMs: sampleMs, isFuture: offset > 0, total, perInjection });
+        }
+        return { points, injections: validInjs };
+      }
+
+      function generateActivityCurve(injections, nowMs = Date.now(), windowBeforeMin = 120, windowAfterMin = 240, stepMin = 5) {
+        const points = [];
+        const validInjs = (injections || []).filter((inj) => {
+          const t = calculateElapsedMinutes(inj.injectionTimestamp, nowMs);
+          return Number.isFinite(t) && t >= 0 && t <= Number(inj.diaMinutes) + windowBeforeMin;
+        });
+
+        for (let offset = -windowBeforeMin; offset <= windowAfterMin; offset += stepMin) {
+          const sampleMs = nowMs + offset * 60000;
+          let total = 0.0;
+          const perInjection = validInjs.map((inj) => {
+            const tAtSample = calculateElapsedMinutes(inj.injectionTimestamp, sampleMs);
+            if (!Number.isFinite(tAtSample) || tAtSample < 0) return { id: inj.id, value: 0.0 };
+            const r = calculateSingleInjectionActivity(inj, sampleMs);
+            const v = r.valid ? r.activityPerMin : 0.0;
+            total += v;
+            return { id: inj.id, value: v };
+          });
+          points.push({ offsetMin: offset, timestampMs: sampleMs, isFuture: offset > 0, total, perInjection });
+        }
+        return { points, injections: validInjs };
+      }
+
+      // Implementación de referencia OpenAPS original (para prueba unitaria #17)
+      function openApsReferenceFraction(t, P, T) {
+        if (t <= 0) return 1.0;
+        if (t >= T) return 0.0;
+        const tau = P * (1.0 - P / T) / (1.0 - 2.0 * P / T);
+        const a = 2.0 * tau / T;
+        const S = 1.0 / (1.0 - a + (1.0 + a) * Math.exp(-T / tau));
+        return 1.0 - S * ((Math.pow(t, 2) / (tau * T) - (1.0 - a) * (t / tau + 1.0)) * Math.exp(-t / tau) + (1.0 - a));
+      }
+
+      function runIOBUnitTests() {
+        const tests = [];
+        const check = (num, desc, pass, detail = '') => tests.push({ num, desc, pass: Boolean(pass), detail });
+
+        const ultra = getInsulinProfile('ultrarrapida'); // O=10, P=90, T=210
+        const now = Date.UTC(2026, 11, 6, 12, 0, 0);
+        const makeInj = (dose, minsAgo, prof = ultra, id = 't1') => ({
+          id,
+          dose,
+          injectionTimestamp: new Date(now - minsAgo * 60000).toISOString(),
+          insulinType: prof.type,
+          onsetMinutes: prof.onsetMinutes,
+          peakMinutes: prof.peakMinutes,
+          diaMinutes: prof.diaMinutes,
+          curveVersion: prof.curveVersion
+        });
+
+        // 1. IOB inicial equivale a la dosis administrada
+        const r1 = calculateSingleInjectionIOB(makeInj(6, 0), now);
+        check(1, 'IOB inicial equivale a la dosis administrada', r1.valid && Math.abs(r1.iob - 6) < 1e-12, `IOB=${r1.iob}`);
+
+        // 2. IOB permanece constante durante el retraso de inicio modelado
+        const r2a = calculateSingleInjectionIOB(makeInj(6, 0), now);
+        const r2b = calculateSingleInjectionIOB(makeInj(6, 5), now);
+        const r2c = calculateSingleInjectionIOB(makeInj(6, 9.99), now);
+        check(2, 'IOB constante durante retraso de inicio (0..O)', r2a.iob === 6 && r2b.iob === 6 && r2c.iob === 6);
+
+        // 3. IOB disminuye de manera monótona después del inicio
+        const samples = [10, 30, 60, 90, 120, 150, 180, 210].map((m) => calculateSingleInjectionIOB(makeInj(6, m), now).iob);
+        let mono = true;
+        for (let i = 1; i < samples.length; i++) if (!(samples[i] < samples[i - 1])) mono = false;
+        check(3, 'IOB disminuye de manera monótona después del inicio', mono, samples.map((v) => v.toFixed(3)).join(' > '));
+
+        // 4. IOB es cero al finalizar la duración modelada
+        const r4a = calculateSingleInjectionIOB(makeInj(6, 210), now);
+        const r4b = calculateSingleInjectionIOB(makeInj(6, 260), now);
+        check(4, 'IOB es cero al finalizar duración modelada', r4a.iob === 0 && r4b.iob === 0);
+
+        // 5. Actividad es cero antes del inicio
+        const a5a = calculateSingleInjectionActivity(makeInj(6, 0), now);
+        const a5b = calculateSingleInjectionActivity(makeInj(6, 9.99), now);
+        const a5c = calculateSingleInjectionActivity(makeInj(6, 10), now);
+        check(5, 'Actividad es cero antes/en el inicio', a5a.activityPerMin === 0 && a5b.activityPerMin === 0 && a5c.activityPerMin === 0);
+
+        // 6. Actividad máxima ocurre en el pico establecido
+        const aBefore = calculateSingleInjectionActivity(makeInj(6, 89.5), now).activityPerMin;
+        const aPeak = calculateSingleInjectionActivity(makeInj(6, 90.0), now).activityPerMin;
+        const aAfter = calculateSingleInjectionActivity(makeInj(6, 90.5), now).activityPerMin;
+        check(6, 'Actividad máxima ocurre en el pico establecido (P=90)', aPeak > aBefore && aPeak > aAfter);
+
+        // 7. Actividad es cero al finalizar la duración
+        const a7 = calculateSingleInjectionActivity(makeInj(6, 210), now);
+        check(7, 'Actividad es cero al finalizar la duración', a7.activityPerMin === 0);
+
+        // 8. Integral de actividad normalizada equivale a 1
+        const curve = getPrecomputedCurve(ultra);
+        const intNorm = simpsonIntegrate((u) => curve.gFn(u) / curve.Z, 0, curve.L, 2000);
+        check(8, 'Integral de actividad normalizada equivale a 1', Math.abs(intNorm - 1.0) < 1e-11, `∫f=${intNorm}`);
+
+        // 9. Integral de actividad de una inyección equivale a la dosis inicial
+        const D9 = 7.5;
+        const intDose = simpsonIntegrate((t) => {
+          const r = calculateSingleInjectionActivity(makeInj(D9, t), now);
+          return r.valid ? r.activityPerMin : 0;
+        }, 0, ultra.diaMinutes, 1000);
+        check(9, 'Integral de actividad de inyección equivale a dosis inicial', Math.abs(intDose - D9) < 1e-8, `∫Act=${intDose.toFixed(6)}`);
+
+        // 10. Derivada negativa de IOB coincide con actividad instantánea
+        const h = 0.01;
+        const iobPlus = calculateSingleInjectionIOB(makeInj(6, 75 + h), now).iob;
+        const iobMinus = calculateSingleInjectionIOB(makeInj(6, 75 - h), now).iob;
+        const numDeriv = -(iobPlus - iobMinus) / (2 * h);
+        const act75 = calculateSingleInjectionActivity(makeInj(6, 75), now).activityPerMin;
+        check(10, 'Derivada negativa de IOB coincide con actividad instantánea', Math.abs(numDeriv - act75) < 1e-7);
+
+        // 11. Suma de inyecciones individuales coincide con IOB total
+        const injA = makeInj(5, 40, ultra, 'a');
+        const injB = makeInj(3.5, 80, getInsulinProfile('rapida'), 'b');
+        const tot = calculateTotalIOB([injA, injB], now);
+        const sumIndiv = calculateSingleInjectionIOB(injA, now).iob + calculateSingleInjectionIOB(injB, now).iob;
+        check(11, 'Suma de inyecciones individuales coincide con IOB total', Math.abs(tot.totalIOB - sumIndiv) < 1e-12);
+
+        // 12. Funciona con dosis decimales
+        const r12 = calculateSingleInjectionIOB(makeInj(2.75, 55), now);
+        check(12, 'Funciona con dosis decimales (2.75 U)', r12.valid && r12.iob > 0 && r12.iob < 2.75);
+
+        // 13. Persistencia de registros en localStorage
+        const testKey = 'dbtcoaching.iob.selftest';
+        const sampleRec = [makeInj(4, 20)];
+        localStorage.setItem(testKey, JSON.stringify(sampleRec));
+        const restored = JSON.parse(localStorage.getItem(testKey) || '[]');
+        localStorage.removeItem(testKey);
+        check(13, 'Registros se conservan en persistencia', restored.length === 1 && restored[0].dose === 4);
+
+        // 14. Cambios de zona horaria no alteran resultados
+        const utcIso = '2026-12-06T14:00:00.000Z';
+        const crIso = '2026-12-06T08:00:00.000-06:00'; // Mismo instante absoluto en Costa Rica (UTC-6)
+        const refUtc = Date.parse('2026-12-06T15:15:00.000Z');
+        const iobUtc = calculateSingleInjectionIOB({ ...makeInj(5, 0), injectionTimestamp: utcIso }, refUtc).iob;
+        const iobTz = calculateSingleInjectionIOB({ ...makeInj(5, 0), injectionTimestamp: crIso }, refUtc).iob;
+        check(14, 'Cambios de zona horaria no alteran resultados', Math.abs(iobUtc - iobTz) < 1e-12);
+
+        // 15. Funciona cuando pico está exactamente en la mitad del intervalo (sin singularidad)
+        const symProf = { type: 'ultrarrapida', onsetMinutes: 10, peakMinutes: 110, diaMinutes: 210, curveVersion: 'sym-test' };
+        const r15 = calculateSingleInjectionIOB(makeInj(8, 110, symProf), now);
+        check(15, 'Sin singularidad cuando P está en la mitad exacta (O=10,P=110,T=210)', r15.valid && Math.abs(r15.iob - 4.0) < 1e-10);
+
+        // 16. Error de integración numérica dentro de tolerancia documentada (< 1e-9)
+        const z2000 = calculateNormalizationConstant(10, 90, 210);
+        const L16 = 200, p16 = 80, k16 = (1 / p16) - (1 / (L16 - p16));
+        const z4000 = simpsonIntegrate((u) => rawActivityG(u, L16, k16), 0, L16, 4000);
+        const relErr = Math.abs(z2000 - z4000) / z4000;
+        check(16, 'Error de integración numérica < 1e-9', relErr < 1e-9, `err=${relErr.toExponential(2)}`);
+
+        // 17. Coincide con referencia OpenAPS cuando O = 0 y parámetros compatibles
+        const oapsProf = { type: 'ultrarrapida', onsetMinutes: 0, peakMinutes: 75, diaMinutes: 240, curveVersion: 'oaps-ref' };
+        const fracGen = calculateIOBFraction(60, oapsProf);
+        const fracRef = openApsReferenceFraction(60, 75, 240);
+        check(17, 'Coincide con OpenAPS cuando O=0 (P=75, T=240)', Math.abs(fracGen - fracRef) < 1e-10, `diff=${Math.abs(fracGen - fracRef).toExponential(2)}`);
+
+        return tests;
+      }
+
+      window.IOBEngine = {
+        CURVE_VERSION,
+        INSULIN_PROFILES,
+        getInsulinProfile,
+        validateInsulinProfile,
+        calculateElapsedMinutes,
+        calculateNormalizationConstant,
+        calculateIOBFraction,
+        calculateSingleInjectionIOB,
+        calculateSingleInjectionActivity,
+        calculateTotalIOB,
+        calculateTotalInsulinActivity,
+        generateIOBCurve,
+        generateActivityCurve,
+        runIOBUnitTests
+      };
+    })();
+  </script>
+
+  <!-- ====================== CONFIG + HELPERS + DEFINICIONES ====================== -->
   <script type="text/jsx">
     /* Pega aquí tus claves de Supabase (Project Settings → API).
        Déjalas vacías para usar el modo demo local (localStorage). */
     const SUPABASE_URL  = '';  // ej. 'https://xxxx.supabase.co'
     const SUPABASE_ANON = '';  // ej. 'eyJhbGciOiJI...'
+
+    /* Opcional: pega aquí una llave gratuita de Google AI Studio (Gemini) para analizar fotos de comida.
+       También puedes ingresarla directamente desde el botón "Foto IA (CHO)" dentro de la app. */
+    const DEFAULT_GEMINI_API_KEY = '';
 
     const DEMO_MODE = !SUPABASE_URL || !SUPABASE_ANON;
     let sbClient = null;
@@ -151,16 +665,42 @@
       catch (e) { console.error('Supabase init error', e); }
     }
 
+    /* ---------- Definiciones interactivas al tocar términos ---------- */
+    const TERM_DEFINITIONS = {
+      ratio_comida: {
+        title: 'Ratio comida',
+        body: 'Cuánta insulina necesitas administrarte por cada porción de carbohidratos que vas a ingerir.'
+      },
+      isf: {
+        title: 'ISF (Factor de Sensibilidad a la Insulina)',
+        body: 'Factor de Sensibilidad a la Insulina: indica cuántos puntos mg/dL o mmol/L disminuye la glucosa en sangre tras aplicar 1 unidad de insulina de acción rápida.'
+      },
+      cho_1g: {
+        title: '1g CHO',
+        body: 'Cuántos puntos mg/dL o mmol/L sube la glucosa tras comer 1g de Carbohidrato.'
+      },
+      iob: {
+        title: 'Insulina Activa (IOB)',
+        body: 'La insulina activa es la cantidad de insulina de acción rápida de dosis o bolos anteriores que sigue actuando en el cuerpo para bajar la glucosa en sangre.'
+      }
+    };
+
     /* ---------- utilidades ---------- */
     const cn = (...c) => c.filter(Boolean).join(' ');
     const fmt = (n, d = 1) => {
-      const v = Number(n) || 0;
+      const v = Number(n);
+      if (!Number.isFinite(v)) return '—';
       return v.toLocaleString('es', { minimumFractionDigits: d, maximumFractionDigits: d });
     };
     const pad = (n) => String(n).padStart(2, '0');
     const nowTime = () => {
       const d = new Date();
       return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const toLocalDateTimeInput = (isoOrDate = new Date()) => {
+      const d = new Date(isoOrDate);
+      if (isNaN(d.getTime())) return '';
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     };
     const toIso = (d = new Date()) => d.toISOString();
     const todayLabel = (iso) => {
@@ -172,18 +712,23 @@
     };
     const timeLabel = (iso) => {
       const d = new Date(iso);
+      if (isNaN(d.getTime())) return '--:--';
       return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const formatDurationMin = (mins) => {
+      const m = Math.max(0, Math.round(Number(mins) || 0));
+      const h = Math.floor(m / 60);
+      const rem = m % 60;
+      if (h === 0) return `${rem} min`;
+      return `${h} h ${pad(rem)} min`;
     };
     const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
     /* ---------- fórmulas DT1 ---------- */
-    // conversión: g cubiertos por 1 U a partir de U por cada 15g
     const gPerU = (uPorInter) => 15 / (Number(uPorInter) || 1);
     const uPerInter = (gPerU_) => 15 / (Number(gPerU_) || 1);
-    // factor de subida por 1 g de CHO
     const factorSubida1g = (isf, gPU) => Number(isf) / (Number(gPU) || 1);
 
-    // franja activa a partir de hora HH:MM
     const findFranja = (franjas, hhmm) => {
       if (!franjas?.length) return null;
       const [h, m] = hhmm.split(':').map(Number);
@@ -192,33 +737,17 @@
         const [hi, mi] = f.hora_inicio.split(':').map(Number);
         const [hf, mf] = f.hora_fin.split(':').map(Number);
         let a = hi * 60 + mi, b = hf * 60 + mf;
-        if (b === 0) b = 24 * 60;     // '00:00' como fin = fin de día
+        if (b === 0) b = 24 * 60;
         return mins >= a && mins < b;
       }) || franjas.find((f) => f.hora_inicio === '00:00') || franjas[0];
     };
 
-    // IOB por decaimiento lineal según DIA (horas)
-    const calcIOB = (logs, diaHoras, ahora = new Date()) => {
-      const dias = Number(diaHoras) || 3.5;
-      let iob = 0;
-      for (const log of logs) {
-        if (!log.insulina) continue;
-        const dt = (ahora - new Date(log.fecha_hora)) / 36e5; // horas
-        if (dt < 0) continue;
-        if (dt >= dias) continue;
-        iob += Number(log.insulina) * (1 - dt / dias);
-      }
-      return Math.max(0, iob);
-    };
-
-    // pre-bolus: 15 min si <=150, si no 2 primeros dígitos
     const preBolusMin = (glucosa) => {
       const g = Math.round(Number(glucosa) || 0);
       if (g <= 150) return 15;
-      return Math.floor(g / 10);  // 175→17, 200→20, 142→14
+      return Math.floor(g / 10);
     };
 
-    // etiqueta visual de auditoría 4h
     const estadoAuditoria = (gInicial, gFinal) => {
       const diff = (Number(gFinal) || 0) - (Number(gInicial) || 0);
       if (Math.abs(diff) <= 30) return 'en_rango';
@@ -228,28 +757,28 @@
     /* ---------- capa de datos (Supabase o localStorage demo) ---------- */
     const DB = (() => {
       const LS = {
-        perfiles: 'glucofit.perfiles',
-        franjas:  'glucofit.franjas',
-        bitacora: 'glucofit.bitacora',
-        session:  'glucofit.session'
+        perfiles:    'dbtcoaching.perfiles',
+        franjas:     'dbtcoaching.franjas',
+        bitacora:    'dbtcoaching.bitacora',
+        injections:  'dbtcoaching.injections',
+        session:     'dbtcoaching.session'
       };
       const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
       const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
       const FRANJAS_DEFAULT = [
-        { nombre: 'Madrugada', hora_inicio:'00:00', hora_fin:'06:00', isf:55, u_por_inter:1.0,  icono:'bedtime',      posicion:0 },
-        { nombre: 'Desayuno',  hora_inicio:'06:00', hora_fin:'10:30', isf:45, u_por_inter:4.0,  icono:'wb_sunny',     posicion:1 },
-        { nombre: 'Almuerzo',  hora_inicio:'11:00', hora_fin:'15:30', isf:50, u_por_inter:2.66, icono:'light_mode',   posicion:2 },
-        { nombre: 'Tarde',     hora_inicio:'16:00', hora_fin:'19:30', isf:52, u_por_inter:2.5,  icono:'wb_twilight',  posicion:3 },
-        { nombre: 'Noche',     hora_inicio:'20:00', hora_fin:'23:59', isf:55, u_por_inter:2.14, icono:'nights_stay',  posicion:4 }
+        { nombre: 'Madrugada', hora_inicio:'00:00', hora_fin:'06:00', isf:16, u_por_inter:4.0,  icono:'bedtime',      posicion:0 },
+        { nombre: 'Desayuno',  hora_inicio:'06:00', hora_fin:'10:30', isf:15, u_por_inter:4.0,  icono:'wb_sunny',     posicion:1 },
+        { nombre: 'Almuerzo',  hora_inicio:'11:00', hora_fin:'15:30', isf:20, u_por_inter:2.66, icono:'light_mode',   posicion:2 },
+        { nombre: 'Tarde',     hora_inicio:'16:00', hora_fin:'19:30', isf:22, u_por_inter:2.5,  icono:'wb_twilight',  posicion:3 },
+        { nombre: 'Noche',     hora_inicio:'20:00', hora_fin:'23:59', isf:25, u_por_inter:2.14, icono:'nights_stay',  posicion:4 }
       ];
 
-      // ---- demo helpers ----
       const demoSeed = (uid) => {
         if (read(LS.franjas).some((f) => f.user_id === uid)) return;
         const list = FRANJAS_DEFAULT.map((f) => ({ id: crypto.randomUUID(), user_id: uid, ...f }));
         write(LS.franjas, [...read(LS.franjas), ...list]);
-        write(LS.perfiles, [...read(LS.perfiles).filter((p) => p.user_id !== uid), { user_id: uid, unidad_cho:'gramos', dia_horas:3.5, objetivo_glucosa:100 }]);
+        write(LS.perfiles, [...read(LS.perfiles).filter((p) => p.user_id !== uid), { user_id: uid, unidad_cho:'intercambios', dia_horas:3.5, objetivo_glucosa:100 }]);
       };
 
       return {
@@ -269,11 +798,11 @@
         },
         async signUp({ email, password, nombre }) {
           if (DEMO_MODE) {
-            const users = JSON.parse(localStorage.getItem('glucofit.users') || '{}');
+            const users = JSON.parse(localStorage.getItem('dbtcoaching.users') || '{}');
             if (users[email]) throw new Error('Ya existe una cuenta con este correo.');
             const uid = crypto.randomUUID();
             users[email] = { uid, password, nombre: nombre || '' };
-            localStorage.setItem('glucofit.users', JSON.stringify(users));
+            localStorage.setItem('dbtcoaching.users', JSON.stringify(users));
             demoSeed(uid);
             const session = { user: { id: uid, email, user_metadata: { nombre: nombre || '' } } };
             localStorage.setItem(LS.session, JSON.stringify(session));
@@ -286,7 +815,7 @@
         },
         async signIn({ email, password }) {
           if (DEMO_MODE) {
-            const users = JSON.parse(localStorage.getItem('glucofit.users') || '{}');
+            const users = JSON.parse(localStorage.getItem('dbtcoaching.users') || '{}');
             const u = users[email];
             if (!u || u.password !== password) throw new Error('Correo o contraseña incorrectos.');
             demoSeed(u.uid);
@@ -312,10 +841,10 @@
         async getPerfil(uid) {
           if (DEMO_MODE) {
             const p = read(LS.perfiles).find((x) => x.user_id === uid);
-            return p || { user_id: uid, unidad_cho:'gramos', dia_horas:3.5, objetivo_glucosa:100, nombre:'' };
+            return p || { user_id: uid, unidad_cho:'intercambios', dia_horas:3.5, objetivo_glucosa:100, nombre:'' };
           }
           const { data } = await sbClient.from('perfiles').select('*').eq('user_id', uid).maybeSingle();
-          return data || { user_id: uid, unidad_cho:'gramos', dia_horas:3.5, objetivo_glucosa:100, nombre:'' };
+          return data || { user_id: uid, unidad_cho:'intercambios', dia_horas:3.5, objetivo_glucosa:100, nombre:'' };
         },
         async savePerfil(uid, perfil) {
           if (DEMO_MODE) {
@@ -347,14 +876,10 @@
           if (franja.id) { const { data } = await sbClient.from('franjas').upsert(payload).select().single(); return data; }
           const { data } = await sbClient.from('franjas').insert(payload).select().single(); return data;
         },
-        async deleteFranja(uid, id) {
-          if (DEMO_MODE) { write(LS.franjas, read(LS.franjas).filter((f)=>f.id!==id)); return; }
-          await sbClient.from('franjas').delete().eq('id', id);
-        },
 
         // ---- bitácora ----
         async getBitacora(uid) {
-          if (DEMO_MODE) return read(LS.bitacora).filter((b)=>b.user_id===uid).sort((a,b)=>new Date(b.fecha_hora)-new Date(a.fecha_hora)).reverse();
+          if (DEMO_MODE) return read(LS.bitacora).filter((b)=>b.user_id===uid).sort((a,b)=>new Date(b.fecha_hora)-new Date(a.fecha_hora));
           const { data, error } = await sbClient.from('bitacora').select('*').eq('user_id', uid).order('fecha_hora',{ascending:false});
           if (error) throw error;
           return data || [];
@@ -362,7 +887,7 @@
         async saveBitacora(uid, row) {
           if (DEMO_MODE) {
             const all = read(LS.bitacora);
-            if (!row.id) { row.id = crypto.randomUUID(); row.user_id = uid; all.push(row); }
+            if (!row.id) { row.id = crypto.randomUUID(); row.user_id = uid; all.unshift(row); }
             else { const i = all.findIndex((b)=>b.id===row.id); if(i>=0) all[i] = { ...all[i], ...row, user_id: uid }; }
             write(LS.bitacora, all); return row;
           }
@@ -373,68 +898,141 @@
         async deleteBitacora(uid, id) {
           if (DEMO_MODE) { write(LS.bitacora, read(LS.bitacora).filter((b)=>b.id!==id)); return; }
           await sbClient.from('bitacora').delete().eq('id', id);
+        },
+
+        // ---- inyecciones (IOB curvilíneo) ----
+        async getInjections(uid) {
+          return read(LS.injections)
+            .filter((x) => x.user_id === uid)
+            .sort((a, b) => Date.parse(b.injectionTimestamp) - Date.parse(a.injectionTimestamp));
+        },
+        async saveInjection(uid, inj) {
+          const all = read(LS.injections);
+          // Prevención de duplicados accidentales (misma dosis, tipo y timestamp en margen de 15s)
+          const dup = all.find((x) =>
+            x.user_id === uid &&
+            x.id !== inj.id &&
+            x.insulinType === inj.insulinType &&
+            Math.abs(Number(x.dose) - Number(inj.dose)) < 1e-6 &&
+            Math.abs(Date.parse(x.injectionTimestamp) - Date.parse(inj.injectionTimestamp)) < 15000
+          );
+          if (dup) {
+            throw new Error('Registro duplicado detectado (misma dosis, insulina y hora).');
+          }
+          if (!inj.id) {
+            const created = { ...inj, id: crypto.randomUUID(), user_id: uid };
+            all.unshift(created);
+            write(LS.injections, all);
+            return created;
+          } else {
+            const idx = all.findIndex((x) => x.id === inj.id);
+            const updated = { ...inj, user_id: uid };
+            if (idx >= 0) all[idx] = updated;
+            else all.unshift(updated);
+            write(LS.injections, all);
+            return updated;
+          }
+        },
+        async deleteInjection(uid, id) {
+          write(LS.injections, read(LS.injections).filter((x) => !(x.user_id === uid && x.id === id)));
         }
       };
     })();
 
-    window.__App = { SUPABASE_URL, SUPABASE_ANON, DEMO_MODE, DB, cn, fmt, clamp,
-      nowTime, toIso, todayLabel, timeLabel, pad,
-      gPerU, uPerInter, factorSubida1g, findFranja, calcIOB, preBolusMin, estadoAuditoria };
+    window.__App = {
+      SUPABASE_URL, SUPABASE_ANON, DEFAULT_GEMINI_API_KEY, DEMO_MODE, DB, TERM_DEFINITIONS,
+      cn, fmt, clamp, nowTime, toLocalDateTimeInput, toIso, todayLabel, timeLabel, formatDurationMin, pad,
+      gPerU, uPerInter, factorSubida1g, findFranja, preBolusMin, estadoAuditoria
+    };
   </script>
-    window.Icon = Icon; window.Field = Field; window.BottomNav = BottomNav; window.InstallBanner = InstallBanner; window.DisclaimerNote = DisclaimerNote;
 
-  <!-- ====================== COMPONENTES UI BÁSICOS ====================== -->
+  <!-- ====================== COMPONENTES UI BÁSICOS + DEFINICIONES ====================== -->
   <script type="text/jsx">
-    const { useState, useEffect, useRef, useMemo } = React;
-    const { cn, fmt, clamp, nowTime, todayLabel, timeLabel, pad } = window.__App;
+    const { useState, useEffect } = React;
+    const { cn, TERM_DEFINITIONS } = window.__App;
 
-    /* ---------- Icon (Material Symbols) ---------- */
     const Icon = ({ name, className = '', fill = false, style }) => (
       <span className={`material-symbols-outlined ${className}`} style={{ ...(fill ? { fontVariationSettings: "'FILL' 1" } : {}), ...style }} aria-hidden="true">{name}</span>
     );
 
-    /* ---------- Input number con icono ---------- */
-    const Field = ({ label, icon, type = 'number', value, onChange, suffix, placeholder, inputMode, step = 1, accent = 'primary' }) => (
-      <label className="flex flex-col gap-gutter-xs">
-        <span className="font-label text-label-md text-light-on-surface-variant">{label}</span>
-        <div className="relative flex items-center">
-          {icon && <Icon name={icon} className="absolute left-3 text-light-on-surface-variant text-title-md pointer-events-none" />}
-          <input
-            type={type} inputMode={inputMode} step={step} value={value} placeholder={placeholder}
-            onChange={onChange}
-            className={cn(
-              "w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest",
-              icon ? 'pl-10' : 'pl-gutter-md',
-              suffix ? 'pr-12' : 'pr-gutter-md',
-              "py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface",
-              "focus:outline-none focus:border-light-primary focus:ring-2 focus:ring-light-primary/20",
-              accent === 'error' && 'border-light-error focus:border-light-error focus:ring-light-error/20'
-            )}
-          />
-          {suffix && <span className="absolute right-3 text-light-on-surface-variant font-label text-label-md">{suffix}</span>}
-        </div>
-      </label>
-    );
+    /* ---------- Término interactivo con definición al tocarlo ---------- */
+    const TermButton = ({ termKey, label, lightText = false, className = '' }) => {
+      const def = TERM_DEFINITIONS[termKey];
+      if (!def) return <span className={className}>{label}</span>;
+      return (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (window.__openTermModal) window.__openTermModal(termKey);
+          }}
+          title={`Toca para ver definición de ${def.title}`}
+          className={cn(
+            'no-tap inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 cursor-pointer text-left font-inherit focus:outline-none focus:ring-2 rounded-xs',
+            lightText ? 'text-light-on-primary-container hover:text-white focus:ring-white/40' : 'text-light-primary hover:opacity-80 focus:ring-light-primary/30',
+            className
+          )}
+        >
+          <span>{label}</span>
+          <Icon name="help" className="text-[13px] opacity-80 shrink-0" />
+        </button>
+      );
+    };
 
-    /* ---------- Bottom Navigation ---------- */
+    /* ---------- Modal de Definición ---------- */
+    const TermModal = ({ termKey, onClose }) => {
+      const def = termKey ? TERM_DEFINITIONS[termKey] : null;
+      if (!def) return null;
+      return (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-end sm:items-center justify-center p-gutter-md" onClick={onClose}>
+          <div className="w-full max-w-sm bg-light-surface-container-lowest rounded-lg border border-light-outline-variant p-gutter-xl flex flex-col gap-gutter-md fade-up shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-gutter-sm">
+              <div className="flex items-center gap-gutter-sm">
+                <div className="w-9 h-9 rounded-full bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                  <Icon name="menu_book" className="text-title-md" />
+                </div>
+                <h3 className="font-headline text-title-lg text-light-primary">{def.title}</h3>
+              </div>
+              <button type="button" onClick={onClose} aria-label="Cerrar definición" className="p-gutter-xs rounded-full text-light-on-surface-variant hover:bg-light-surface-container no-tap">
+                <Icon name="close" className="text-title-md" />
+              </button>
+            </div>
+            <p className="font-body text-body-lg text-light-on-surface leading-relaxed">{def.body}</p>
+            <button type="button" onClick={onClose} className="w-full py-gutter-sm px-gutter-lg rounded-md bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container">
+              Entendido
+            </button>
+          </div>
+        </div>
+      );
+    };
+
+    /* ---------- Bottom Navigation (5 pestañas) ---------- */
     const NAV_ITEMS = [
       { id: 'calculadora', label: 'Calculadora', icon: 'calculate' },
+      { id: 'iob',         label: 'IOB',         icon: 'vaccines' },
       { id: 'franjas',     label: 'Franjas',     icon: 'schedule' },
       { id: 'bitacora',    label: 'Bitácora',    icon: 'menu_book' },
       { id: 'mapa',        label: 'Mapa',        icon: 'bar_chart' }
     ];
-    const BottomNav = ({ current, onNavigate }) => (
+    const BottomNav = ({ current, onNavigate, activeIobCount = 0 }) => (
       <nav aria-label="Navegación principal" className="fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest border-t border-light-outline-variant">
-        <div className="max-w-md mx-auto grid grid-cols-4 h-16">
+        <div className="max-w-md mx-auto grid grid-cols-5 h-16">
           {NAV_ITEMS.map((it) => {
             const active = current === it.id;
             return (
               <button key={it.id} type="button" onClick={() => onNavigate(it.id)}
                 aria-current={active ? 'page' : undefined}
-                className={cn('flex flex-col items-center justify-center gap-gutter-xs min-h-0',
+                className={cn('relative flex flex-col items-center justify-center gap-gutter-xs min-h-0 px-1',
                   active ? 'text-light-primary' : 'text-light-on-surface-variant hover:text-light-primary')}>
-                <Icon name={it.icon} className="text-title-lg" fill={active} />
-                <span className="font-label text-label-md">{it.label}</span>
+                <div className="relative">
+                  <Icon name={it.icon} className="text-title-lg" fill={active} />
+                  {it.id === 'iob' && activeIobCount > 0 && (
+                    <span className="absolute -top-1 -right-2 w-4 h-4 rounded-full bg-light-secondary text-light-on-secondary text-[10px] font-mono font-bold flex items-center justify-center">
+                      {activeIobCount}
+                    </span>
+                  )}
+                </div>
+                <span className="font-label text-label-sm">{it.label}</span>
               </button>
             );
           })}
@@ -443,7 +1041,7 @@
     );
 
     /* ---------- PWA Install Banner / Modal ---------- */
-    const InstallBanner = ({ demoMode, onLogout, user, onNavigateToProfile }) => {
+    const InstallBanner = ({ demoMode, onLogout, user }) => {
       const [hidden, setHidden] = useState(false);
       const [deferred, setDeferred] = useState(null);
       const [standalone, setStandalone] = useState(false);
@@ -458,9 +1056,6 @@
         window.addEventListener('beforeinstallprompt', onBefore);
         return () => window.removeEventListener('beforeinstallprompt', onBefore);
       }, []);
-
-      const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) && /safari/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent);
-      const showInstall = (!standalone && (deferred || isIOS)) && !hidden;
 
       const triggerInstall = async () => {
         if (deferred) {
@@ -481,7 +1076,7 @@
             <div className="flex items-center gap-gutter-sm min-w-0">
               <Icon name="download_for_offline" className="text-light-primary text-title-md shrink-0" />
               <span className="font-label text-label-md text-light-on-surface truncate">
-                {standalone ? `Hola, ${user?.user_metadata?.nombre || user?.email || 'usuario'}` : 'Instalar App en tu celular'}
+                {standalone ? `Hola, ${user?.user_metadata?.nombre || user?.email || 'usuario'}` : 'Instalar DBTcoaching en tu celular'}
               </span>
               {demoMode && !standalone && (
                 <span className="hidden sm:inline-flex items-center px-gutter-xs py-px rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">Demo</span>
@@ -511,7 +1106,7 @@
             <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-gutter-md" onClick={() => setShowSteps(false)}>
               <div className="w-full max-w-sm bg-light-surface-container-lowest rounded-lg border border-light-outline-variant p-gutter-xl flex flex-col gap-gutter-md fade-up" onClick={(e) => e.stopPropagation()}>
                 <div className="flex items-center justify-between">
-                  <h3 className="font-headline text-title-lg text-light-on-surface">Instalar en iPhone / Safari</h3>
+                  <h3 className="font-headline text-title-lg text-light-on-surface">Instalar DBTcoaching en iPhone / Safari</h3>
                   <button onClick={() => setShowSteps(false)} className="p-gutter-xs rounded-full text-light-on-surface-variant no-tap" aria-label="Cerrar"><Icon name="close" /></button>
                 </div>
                 <ol className="flex flex-col gap-gutter-md">
@@ -525,7 +1120,7 @@
                   </li>
                   <li className="flex items-center gap-gutter-md">
                     <div className="w-10 h-10 rounded-full bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0"><Icon name="check_circle" /></div>
-                    <p className="font-body text-body-md text-light-on-surface">Confirma. La app aparecerá con su icono, sin barra del navegador.</p>
+                    <p className="font-body text-body-md text-light-on-surface">Confirma. La app aparecerá con su icono en tu pantalla de inicio.</p>
                   </li>
                 </ol>
                 <p className="font-label text-label-md text-light-on-surface-variant border-t border-light-outline-variant/60 pt-gutter-md">Aviso educativo: esta app no sustituye a tu médico o endocrinólogo.</p>
@@ -536,23 +1131,270 @@
       );
     };
 
-    /* ---------- Disclaimer footer ---------- */
     const DisclaimerNote = () => (
       <p className="font-label text-label-md text-light-on-surface-variant text-center px-gutter-md">
         🩺 Herramienta educativa de registro. No sustituye el criterio ni las indicaciones de tu médico o endocrinólogo.
       </p>
     );
+
+    window.Icon = Icon;
+    window.TermButton = TermButton;
+    window.TermModal = TermModal;
+    window.BottomNav = BottomNav;
+    window.InstallBanner = InstallBanner;
+    window.DisclaimerNote = DisclaimerNote;
   </script>
-    window.LoginScreen = LoginScreen;
+
+  <!-- ====================== MODAL IA FOTO DE COMIDA (MACROS / CHO) ====================== -->
+  <script type="text/jsx">
+    const { useState, useRef } = React;
+    const { DEFAULT_GEMINI_API_KEY, fmt } = window.__App;
+
+    const FoodPhotoModal = ({ open, onClose, onApplyCho }) => {
+      const [apiKey, setApiKey] = useState(() => localStorage.getItem('dbtcoaching.gemini_key') || DEFAULT_GEMINI_API_KEY || '');
+      const [showKeyConfig, setShowKeyConfig] = useState(() => !(localStorage.getItem('dbtcoaching.gemini_key') || DEFAULT_GEMINI_API_KEY));
+      const [preview, setPreview] = useState(null);
+      const [base64Data, setBase64Data] = useState(null);
+      const [mimeType, setMimeType] = useState('image/jpeg');
+      const [note, setNote] = useState('');
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState('');
+      const [result, setResult] = useState(null);
+      const fileRef = useRef(null);
+
+      if (!open) return null;
+
+      const saveKey = (val) => {
+        setApiKey(val);
+        localStorage.setItem('dbtcoaching.gemini_key', val.trim());
+      };
+
+      const handleImageFile = (file) => {
+        if (!file) return;
+        setError('');
+        setResult(null);
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            const maxDim = 1024;
+            let w = img.width, h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
+              else { w = Math.round(w * maxDim / h); h = maxDim; }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            setPreview(dataUrl);
+            setBase64Data(dataUrl.split(',')[1]);
+            setMimeType('image/jpeg');
+          };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      };
+
+      const analyzeFood = async () => {
+        setError('');
+        if (!base64Data) {
+          setError('Primero toma o adjunta una foto de tu comida.');
+          return;
+        }
+        const key = apiKey.trim();
+        if (!key) {
+          setShowKeyConfig(true);
+          setError('Ingresa tu llave gratuita de Google Gemini AI Studio para analizar la foto.');
+          return;
+        }
+
+        setLoading(true);
+        try {
+          const prompt = `Analiza esta foto de comida para una persona con Diabetes Tipo 1 que necesita estimar sus carbohidratos (CHO) y macronutrientes. ${note ? `Contexto del usuario: "${note}".` : ''}
+Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta (sin markdown ni texto extra):
+{
+  "alimentos": ["lista corta de alimentos detectados y porción estimada"],
+  "cho_gramos": número entero estimado de carbohidratos totales en gramos,
+  "proteinas_gramos": número entero estimado de proteínas en gramos,
+  "grasas_gramos": número entero estimado de grasas en gramos,
+  "calorias": número entero estimado de kcal,
+  "nota_glucemica": "breve observación sobre velocidad de absorción, fibra o grasa"
+}`;
+
+          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{
+                parts: [
+                  { text: prompt },
+                  { inline_data: { mime_type: mimeType, data: base64Data } }
+                ]
+              }],
+              generationConfig: {
+                temperature: 0.2,
+                responseMimeType: 'application/json'
+              }
+            })
+          });
+
+          if (!resp.ok) {
+            const errData = await resp.json().catch(() => ({}));
+            throw new Error(errData?.error?.message || `Error HTTP ${resp.status} al conectar con Gemini IA.`);
+          }
+
+          const data = await resp.json();
+          const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const parsed = JSON.parse(rawText.replace(/```json|```/g, '').trim());
+          setResult({
+            alimentos: Array.isArray(parsed.alimentos) ? parsed.alimentos : ['Comida detectada'],
+            cho_gramos: Math.max(0, Math.round(Number(parsed.cho_gramos) || 0)),
+            proteinas_gramos: Math.max(0, Math.round(Number(parsed.proteinas_gramos) || 0)),
+            grasas_gramos: Math.max(0, Math.round(Number(parsed.grasas_gramos) || 0)),
+            calorias: Math.max(0, Math.round(Number(parsed.calorias) || 0)),
+            nota_glucemica: parsed.nota_glucemica || ''
+          });
+        } catch (err) {
+          setError(err.message || 'No se pudo analizar la imagen. Verifica tu llave de API e intenta de nuevo.');
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      return (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-gutter-md overflow-y-auto" onClick={onClose}>
+          <div className="w-full max-w-md bg-light-surface-container-lowest rounded-lg border border-light-outline-variant p-gutter-xl flex flex-col gap-gutter-md fade-up my-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <div className="flex items-center gap-gutter-sm">
+                <div className="w-9 h-9 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+                  <Icon name="photo_camera" className="text-title-md" />
+                </div>
+                <div>
+                  <h3 className="font-headline text-title-lg text-light-on-surface">Estimar CHO por Foto (IA)</h3>
+                  <p className="font-label text-label-sm text-light-on-surface-variant">Carbohidratos y macros aproximados</p>
+                </div>
+              </div>
+              <button type="button" onClick={onClose} aria-label="Cerrar" className="p-gutter-xs rounded-full text-light-on-surface-variant hover:bg-light-surface-container no-tap">
+                <Icon name="close" />
+              </button>
+            </div>
+
+            {/* Subir o tomar foto */}
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={(e) => handleImageFile(e.target.files?.[0])}
+              className="hidden"
+            />
+
+            {!preview ? (
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <button type="button" onClick={() => { if (fileRef.current) { fileRef.current.setAttribute('capture', 'environment'); fileRef.current.click(); } }}
+                  className="flex flex-col items-center justify-center gap-gutter-xs p-gutter-lg rounded-md border-2 border-dashed border-light-primary/40 bg-light-surface-container-low text-light-primary hover:bg-light-surface-container">
+                  <Icon name="photo_camera" className="text-2xl" />
+                  <span className="font-label text-label-md">Tomar foto</span>
+                </button>
+                <button type="button" onClick={() => { if (fileRef.current) { fileRef.current.removeAttribute('capture'); fileRef.current.click(); } }}
+                  className="flex flex-col items-center justify-center gap-gutter-xs p-gutter-lg rounded-md border-2 border-dashed border-light-outline-variant bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container">
+                  <Icon name="image" className="text-2xl" />
+                  <span className="font-label text-label-md">Adjuntar imagen</span>
+                </button>
+              </div>
+            ) : (
+              <div className="relative rounded-md overflow-hidden border border-light-outline-variant bg-black/5">
+                <img src={preview} alt="Comida adjunta" className="w-full max-h-48 object-cover" />
+                <button type="button" onClick={() => { setPreview(null); setBase64Data(null); setResult(null); }}
+                  className="absolute top-2 right-2 px-gutter-sm py-gutter-xs rounded-full bg-black/70 text-white font-label text-label-sm no-tap">
+                  Cambiar foto
+                </button>
+              </div>
+            )}
+
+            <label className="flex flex-col gap-gutter-xs">
+              <span className="font-label text-label-sm text-light-on-surface-variant">Detalle opcional (ej. tamaño de porción o ingredientes ocultos)</span>
+              <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Ej. 1 taza de arroz, frijoles y pollo"
+                className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-body text-body-md focus:border-light-primary focus:outline-none" />
+            </label>
+
+            {/* Configuración llave Gemini */}
+            <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant/60 p-gutter-sm">
+              <button type="button" onClick={() => setShowKeyConfig(!showKeyConfig)} className="w-full flex items-center justify-between font-label text-label-sm text-light-on-surface-variant no-tap">
+                <span className="flex items-center gap-1">
+                  <Icon name="key" className="text-label-md" />
+                  {apiKey ? 'Llave Gemini IA configurada' : 'Configurar llave gratuita Gemini IA'}
+                </span>
+                <Icon name={showKeyConfig ? 'expand_less' : 'expand_more'} className="text-title-md" />
+              </button>
+              {showKeyConfig && (
+                <div className="mt-gutter-sm flex flex-col gap-gutter-xs">
+                  <input type="password" value={apiKey} onChange={(e) => saveKey(e.target.value)} placeholder="Pega tu API Key de Google AI Studio (AIza...)"
+                    className="w-full rounded-sm border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-gutter-xs font-mono text-label-md focus:outline-none" />
+                  <p className="font-label text-label-sm text-light-on-surface-variant">
+                    Puedes obtener una clave gratuita en <strong>aistudio.google.com</strong>. Se guarda solo en tu dispositivo.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {error && <div className="rounded-md bg-light-error-container/70 text-light-on-error-container font-label text-label-md px-gutter-md py-gutter-sm">{error}</div>}
+
+            {!result ? (
+              <button type="button" onClick={analyzeFood} disabled={loading || !base64Data}
+                className="w-full inline-flex items-center justify-center gap-gutter-sm py-gutter-md px-gutter-lg rounded-md bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container disabled:opacity-50">
+                <Icon name="auto_awesome" className="text-title-md" />
+                <span>{loading ? 'Analizando macros con IA…' : 'Calcular CHO y macros'}</span>
+              </button>
+            ) : (
+              <div className="rounded-md bg-light-secondary-container/40 border border-light-secondary/30 p-gutter-md flex flex-col gap-gutter-md fade-up">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="font-label text-label-sm text-light-on-secondary-container uppercase">Carbohidratos estimados</span>
+                    <p className="font-headline text-headline-md text-light-primary tabular-nums">
+                      {result.cho_gramos} g CHO <span className="font-mono text-body-md text-light-on-surface-variant">({fmt(result.cho_gramos / 15, 1)} intercambios)</span>
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-gutter-xs text-center bg-light-surface-container-lowest rounded-sm p-gutter-sm border border-light-outline-variant/50">
+                  <div><p className="font-label text-label-sm text-light-on-surface-variant">Proteína</p><p className="font-mono text-mono-md">{result.proteinas_gramos} g</p></div>
+                  <div><p className="font-label text-label-sm text-light-on-surface-variant">Grasas</p><p className="font-mono text-mono-md">{result.grasas_gramos} g</p></div>
+                  <div><p className="font-label text-label-sm text-light-on-surface-variant">Energía</p><p className="font-mono text-mono-md">{result.calorias} kcal</p></div>
+                </div>
+                <ul className="font-body text-label-md text-light-on-surface list-disc pl-5">
+                  {result.alimentos.map((item, idx) => <li key={idx}>{item}</li>)}
+                </ul>
+                {result.nota_glucemica && (
+                  <p className="font-label text-label-sm text-light-on-surface-variant">💡 {result.nota_glucemica}</p>
+                )}
+                <button type="button" onClick={() => { onApplyCho(result.cho_gramos); onClose(); }}
+                  className="w-full inline-flex items-center justify-center gap-gutter-sm py-gutter-md px-gutter-lg rounded-md bg-light-secondary text-light-on-secondary font-label text-label-lg hover:opacity-90">
+                  <Icon name="check_circle" className="text-title-md" /> Usar {result.cho_gramos} g CHO en Calculadora
+                </button>
+              </div>
+            )}
+
+            <p className="font-label text-label-sm text-light-on-surface-variant text-center">
+              Estimación visual educativa. Verifica siempre las porciones antes de dosificar.
+            </p>
+          </div>
+        </div>
+      );
+    };
+
+    window.FoodPhotoModal = FoodPhotoModal;
+  </script>
 
   <!-- ====================== PANTALLA 1: LOGIN / REGISTRO ====================== -->
   <script type="text/jsx">
     const { useState } = React;
-    const { cn } = window.__App;
-    const { DB } = window.__App;
+    const { cn, DB } = window.__App;
 
     const LoginScreen = ({ onAuthed }) => {
-      const [mode, setMode] = useState('login'); // login | register
+      const [mode, setMode] = useState('login');
       const [email, setEmail] = useState('');
       const [password, setPassword] = useState('');
       const [nombre, setNombre] = useState('');
@@ -595,7 +1437,6 @@
 
       return (
         <div className="min-h-screen max-w-md mx-auto flex flex-col justify-between px-page-margin py-gutter-xl gap-gutter-xl">
-          {/* Brand Header */}
           <header className="flex flex-col items-center text-center gap-gutter-md pt-gutter-lg">
             <div className="w-16 h-16 rounded-xl bg-light-primary flex items-center justify-center border border-light-primary-container">
               <svg className="w-9 h-9 text-light-secondary-container" viewBox="0 0 36 36" fill="none" aria-hidden="true">
@@ -604,19 +1445,17 @@
               </svg>
             </div>
             <div className="flex flex-col gap-gutter-xs">
-              <h1 className="font-headline text-headline-lg text-light-primary tracking-tight">DBT Coaching</h1>
+              <h1 className="font-headline text-headline-lg text-light-primary tracking-tight">DBTcoaching</h1>
               <p className="font-body text-body-md text-light-on-surface-variant text-pretty max-w-xs">
                 Gestión educativa de Diabetes Tipo 1 y coaching fitness para entrenar con confianza.
               </p>
             </div>
           </header>
 
-          {/* Auth Card */}
           <main className="flex-1 flex flex-col justify-center">
             <section className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-xl flex flex-col gap-gutter-lg fade-up">
               {!recover ? (
                 <>
-                  {/* Mode Switcher */}
                   <div role="tablist" aria-label="Tipo de acceso" className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded-md bg-light-surface-container-low border border-light-outline-variant/60">
                     <button type="button" role="tab" aria-selected={mode === 'login'} onClick={() => setMode('login')}
                       className={cn('py-gutter-sm px-gutter-md rounded-sm font-label text-label-lg transition-colors duration-state-change ease-state-change',
@@ -681,7 +1520,7 @@
 
                     <button type="submit" disabled={loading}
                       className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md rounded-md bg-light-primary text-light-on-primary font-label text-label-lg transition-colors duration-state-change ease-state-change hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2 disabled:opacity-60">
-                      <span>{mode === 'login' ? 'Ingresar a GlucoFit' : 'Crear cuenta educativa'}</span>
+                      <span>{mode === 'login' ? 'Ingresar a DBTcoaching' : 'Crear cuenta educativa'}</span>
                       <span className="material-symbols-outlined text-title-md" aria-hidden="true">arrow_forward</span>
                     </button>
 
@@ -714,7 +1553,6 @@
             </section>
           </main>
 
-          {/* Footer Trust Note */}
           <footer className="text-center pb-gutter-sm flex flex-col gap-gutter-xs">
             <p className="font-label text-label-md text-light-on-surface-variant">
               Datos privados · Enfoque educativo T1D &amp; Fitness
@@ -724,23 +1562,25 @@
         </div>
       );
     };
+
+    window.LoginScreen = LoginScreen;
   </script>
-    window.Calculadora = Calculadora;
 
   <!-- ====================== PANTALLA 2: CALCULADORA ====================== -->
   <script type="text/jsx">
-    const { useState, useMemo, useEffect } = React;
-    const { cn, fmt, nowTime, gPerU, factorSubida1g, findFranja, calcIOB, preBolusMin } = window.__App;
+    const { useState, useMemo } = React;
+    const { cn, fmt, nowTime, gPerU, factorSubida1g, findFranja, preBolusMin } = window.__App;
 
-    const Calculadora = ({ user, perfil, franjas, bitacora, onSaveLog, onChangeUnidad }) => {
-      const [tab, setTab] = useState('comida');   // comida | hipo
-      const [unidad, setUnidad] = useState(perfil?.unidad_cho || 'gramos');
+    const Calculadora = ({ perfil, franjas, iobState, onSaveLog, onChangeUnidad, onGoToIob }) => {
+      const [tab, setTab] = useState('comida');
+      const [unidad, setUnidad] = useState(perfil?.unidad_cho || 'intercambios');
       const [hora, setHora] = useState(nowTime());
-      const [comida, setComida] = useState('');    // gramos o intercambios según unidad
+      const [comida, setComida] = useState('');
       const [glucosa, setGlucosa] = useState('142');
       const [objetivo, setObjetivo] = useState(String(perfil?.objetivo_glucosa ?? 100));
       const [editIob, setEditIob] = useState(false);
       const [iobManual, setIobManual] = useState('');
+      const [showPhotoModal, setShowPhotoModal] = useState(false);
 
       // hipo
       const [hGlucosa, setHGlucosa] = useState('64');
@@ -749,14 +1589,11 @@
       const [hIob, setHIob] = useState(false);
       const [hWorkout, setHWorkout] = useState(false);
 
-      // detectar franja activa
       const franja = useMemo(() => findFranja(franjas, hora), [franjas, hora]);
       const franjaH = useMemo(() => findFranja(franjas, hHora), [franjas, hHora]);
 
-      // conversión de unidades
       const toggleUnidad = (m) => {
         if (m === unidad) return;
-        // convertir el valor de comida al nuevo modo
         const cur = parseFloat(comida) || 0;
         if (m === 'intercambios') setComida(cur > 0 ? (cur / 15).toFixed(1) : '');
         else setComida(cur > 0 ? String(Math.round(cur * 15)) : '');
@@ -764,32 +1601,37 @@
         onChangeUnidad(m);
       };
 
-      // IOB automático (decaimiento lineal según DIA)
-      const iobAuto = useMemo(() => calcIOB(bitacora, perfil?.dia_horas || 3.5),
-        [bitacora, perfil?.dia_horas]);
+      const applyPhotoCho = (grams) => {
+        if (unidad === 'intercambios') {
+          setComida((grams / 15).toFixed(1));
+        } else {
+          setComida(String(grams));
+        }
+      };
+
+      // IOB proveniente del motor curvilíneo OpenAPS adaptado
+      const iobAuto = Number.isFinite(iobState?.totalIOB) ? iobState.totalIOB : 0;
       const iob = editIob ? (parseFloat(iobManual) || 0) : iobAuto;
 
-      // cálculo COMIDA
       const calc = useMemo(() => {
         const gPerUnit = gPerU(franja?.u_por_inter ?? 1);
-        const isf = Number(franja?.isf ?? 45);
+        const isf = Number(franja?.isf ?? 15);
         const gInput = parseFloat(comida) || 0;
         const gramos = unidad === 'intercambios' ? gInput * 15 : gInput;
         const intercambios = gInput > 0 ? (unidad === 'intercambios' ? gInput : gInput / 15) : 0;
         const g = parseFloat(glucosa) || 100;
         const t = parseFloat(objetivo) || 100;
-        const insComida = gramos > 0 ? gramos / gPerUnit : 0;     // g / (g/U)
+        const insComida = gramos > 0 ? gramos / gPerUnit : 0;
         const insCorreccion = Math.max(0, (g - t) / isf);
         const sugerido = Math.max(0, insComida + insCorreccion - iob);
         const preB = preBolusMin(g);
         return { gPerUnit, isf, gramos, intercambios, insComida, insCorreccion, sugerido, preB };
       }, [franja, comida, unidad, glucosa, objetivo, iob]);
 
-      // cálculo HIPO
       const calcHipo = useMemo(() => {
         const gPU = gPerU(franjaH?.u_por_inter ?? 1);
-        const isf = Number(franjaH?.isf ?? 45);
-        const f1g = factorSubida1g(isf, gPU);  // mg/dL por 1g
+        const isf = Number(franjaH?.isf ?? 15);
+        const f1g = factorSubida1g(isf, gPU);
         const g = parseFloat(hGlucosa) || 0;
         const t = parseFloat(hObjetivo) || 100;
         let gramos = Math.max(0, (t - g) / (f1g || 1));
@@ -820,7 +1662,6 @@
 
       return (
         <div className="px-page-margin pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-md">
-          {/* App Header */}
           <div className="flex items-center justify-between gap-gutter-sm">
             <div>
               <h1 className="font-headline text-headline-md text-light-on-surface">Calculadora</h1>
@@ -863,29 +1704,38 @@
             {/* PANEL COMIDA */}
             {tab === 'comida' && (
               <section role="tabpanel" className="flex flex-col gap-gutter-lg fade-up">
-                <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg grid grid-cols-2 gap-gutter-md">
-                  <label className="flex flex-col gap-gutter-xs">
-                    <span className="font-label text-label-md text-light-on-surface-variant">Hora</span>
-                    <input type="time" value={hora} onChange={(e)=>setHora(e.target.value)}
-                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
-                  </label>
-                  <label className="flex flex-col gap-gutter-xs">
-                    <span className="font-label text-label-md text-light-on-surface-variant">
-                      Comida ({unidad === 'intercambios' ? 'intercambios 15g' : 'g CHO'})
-                    </span>
-                    <input type="number" inputMode="decimal" step={unidad === 'intercambios' ? '0.5' : '1'} value={comida} onChange={(e)=>setComida(e.target.value)} placeholder="0"
-                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
-                  </label>
-                  <label className="flex flex-col gap-gutter-xs">
-                    <span className="font-label text-label-md text-light-on-surface-variant">Glucosa actual (mg/dL)</span>
-                    <input type="number" inputMode="numeric" value={glucosa} onChange={(e)=>setGlucosa(e.target.value)}
-                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
-                  </label>
-                  <label className="flex flex-col gap-gutter-xs">
-                    <span className="font-label text-label-md text-light-on-surface-variant">Objetivo (mg/dL)</span>
-                    <input type="number" inputMode="numeric" value={objetivo} onChange={(e)=>setObjetivo(e.target.value)}
-                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
-                  </label>
+                <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+                  <div className="grid grid-cols-2 gap-gutter-md">
+                    <label className="flex flex-col gap-gutter-xs">
+                      <span className="font-label text-label-md text-light-on-surface-variant">Hora</span>
+                      <input type="time" value={hora} onChange={(e)=>setHora(e.target.value)}
+                        className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                    </label>
+                    <label className="flex flex-col gap-gutter-xs">
+                      <span className="font-label text-label-md text-light-on-surface-variant">
+                        Comida ({unidad === 'intercambios' ? 'intercambios 15g' : 'g CHO'})
+                      </span>
+                      <input type="number" inputMode="decimal" step={unidad === 'intercambios' ? '0.5' : '1'} value={comida} onChange={(e)=>setComida(e.target.value)} placeholder="0"
+                        className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                    </label>
+                    <label className="flex flex-col gap-gutter-xs">
+                      <span className="font-label text-label-md text-light-on-surface-variant">Glucosa actual (mg/dL)</span>
+                      <input type="number" inputMode="numeric" value={glucosa} onChange={(e)=>setGlucosa(e.target.value)}
+                        className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                    </label>
+                    <label className="flex flex-col gap-gutter-xs">
+                      <span className="font-label text-label-md text-light-on-surface-variant">Objetivo (mg/dL)</span>
+                      <input type="number" inputMode="numeric" value={objetivo} onChange={(e)=>setObjetivo(e.target.value)}
+                        className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums text-light-on-surface focus:border-light-primary focus:ring-2 focus:ring-light-primary/20 focus:outline-none"/>
+                    </label>
+                  </div>
+
+                  {/* Botón Foto IA para calcular CHO */}
+                  <button type="button" onClick={() => setShowPhotoModal(true)}
+                    className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low border border-light-outline-variant text-light-primary font-label text-label-md hover:bg-light-surface-container">
+                    <Icon name="photo_camera" className="text-title-md" />
+                    <span>Calcular CHO y macros desde foto (IA)</span>
+                  </button>
                 </div>
 
                 {/* Result Card */}
@@ -905,8 +1755,8 @@
 
                   <div className="grid grid-cols-2 gap-gutter-md pt-gutter-md border-t border-light-on-primary/20">
                     <div className="rounded-md bg-light-primary-container p-gutter-md flex flex-col gap-gutter-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="font-label text-label-md text-light-on-primary-container">Insulina Activa (IOB)</span>
+                      <div className="flex items-center justify-between gap-1">
+                        <TermButton termKey="iob" label="IOB" lightText className="font-label text-label-md" />
                         <button type="button" onClick={() => { setEditIob(!editIob); setIobManual(editIob ? '' : fmt(iobAuto,2)); }} className="text-light-on-primary-container no-tap p-0" aria-label="Editar IOB">
                           <Icon name={editIob ? 'check' : 'edit'} className="text-label-lg" />
                         </button>
@@ -915,7 +1765,10 @@
                         <input type="number" step="0.1" inputMode="decimal" value={iobManual} onChange={(e)=>setIobManual(e.target.value)} aria-label="IOB manual"
                           className="w-full rounded-sm border border-light-on-primary-container/60 bg-light-primary text-light-on-primary px-gutter-xs py-gutter-xs font-mono text-mono-md tabular-nums focus:outline-none"/>
                       ) : (
-                        <span className="font-mono text-title-lg tabular-nums text-light-on-primary">{fmt(iob,2)} U</span>
+                        <div className="flex items-baseline justify-between gap-1">
+                          <span className="font-mono text-title-lg tabular-nums text-light-on-primary">{fmt(iob,2)} U</span>
+                          <button type="button" onClick={onGoToIob} className="no-tap font-label text-label-sm text-light-on-primary-container underline">Ver curva</button>
+                        </div>
                       )}
                     </div>
                     <div className="rounded-md bg-light-primary-container p-gutter-md flex flex-col gap-gutter-xs">
@@ -924,11 +1777,24 @@
                     </div>
                   </div>
 
-                  {/* Desglose */}
+                  {/* Desglose con términos interactivos */}
                   <div className="grid grid-cols-3 gap-gutter-sm pt-gutter-md border-t border-light-on-primary/20 text-center">
-                    <div><p className="font-label text-label-md text-light-on-primary-container">Comida</p><p className="font-mono text-mono-md tabular-nums">{fmt(calc.insComida,2)} U</p></div>
-                    <div><p className="font-label text-label-md text-light-on-primary-container">Corrección</p><p className="font-mono text-mono-md tabular-nums">{fmt(calc.insCorreccion,2)} U</p></div>
-                    <div><p className="font-label text-label-md text-light-on-primary-container">g/U</p><p className="font-mono text-mono-md tabular-nums">{fmt(calc.gPerUnit,2)}</p></div>
+                    <div>
+                      <p className="font-label text-label-md text-light-on-primary-container flex justify-center">
+                        <TermButton termKey="ratio_comida" label="Ratio comida" lightText />
+                      </p>
+                      <p className="font-mono text-mono-md tabular-nums">{fmt(calc.insComida,2)} U</p>
+                    </div>
+                    <div>
+                      <p className="font-label text-label-md text-light-on-primary-container flex justify-center">
+                        <TermButton termKey="isf" label="Corrección (ISF)" lightText />
+                      </p>
+                      <p className="font-mono text-mono-md tabular-nums">{fmt(calc.insCorreccion,2)} U</p>
+                    </div>
+                    <div>
+                      <p className="font-label text-label-md text-light-on-primary-container">g/U</p>
+                      <p className="font-mono text-mono-md tabular-nums">{fmt(calc.gPerUnit,2)}</p>
+                    </div>
                   </div>
 
                   {calc.preB > 15 && (
@@ -971,7 +1837,9 @@
                   <div className="grid grid-cols-1 gap-gutter-sm pt-gutter-xs">
                     <label className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant/60 cursor-pointer">
                       <input type="checkbox" checked={hIob} onChange={(e)=>setHIob(e.target.checked)} className="h-5 w-5 rounded-sm border-light-outline text-light-primary focus:ring-light-primary"/>
-                      <span className="font-body text-body-md text-light-on-surface">Tengo insulina rápida activa (IOB &gt; 0)</span>
+                      <span className="font-body text-body-md text-light-on-surface">
+                        Tengo <TermButton termKey="iob" label="insulina rápida activa (IOB > 0)" />
+                      </span>
                     </label>
                     <label className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant/60 cursor-pointer">
                       <input type="checkbox" checked={hWorkout} onChange={(e)=>setHWorkout(e.target.checked)} className="h-5 w-5 rounded-sm border-light-outline text-light-primary focus:ring-light-primary"/>
@@ -979,7 +1847,9 @@
                     </label>
                   </div>
                   {franjaH && (
-                    <p className="font-label text-label-md text-light-on-surface-variant">Franja: <strong className="text-light-on-surface">{franjaH.nombre}</strong> · factor 1g = <strong className="text-light-on-surface font-mono">{fmt(calcHipo.f1g,2)} mg/dL</strong></p>
+                    <p className="font-label text-label-md text-light-on-surface-variant">
+                      Franja: <strong className="text-light-on-surface">{franjaH.nombre}</strong> · factor <TermButton termKey="cho_1g" label="1g CHO" /> = <strong className="text-light-on-surface font-mono">{fmt(calcHipo.f1g,2)} mg/dL</strong>
+                    </p>
                   )}
                 </div>
 
@@ -999,18 +1869,464 @@
               </section>
             )}
           </div>
+
+          <FoodPhotoModal open={showPhotoModal} onClose={() => setShowPhotoModal(false)} onApplyCho={applyPhotoCho} />
         </div>
       );
     };
+
+    window.Calculadora = Calculadora;
   </script>
-    window.Franjas = Franjas;
+
+  <!-- ====================== PANTALLA NUEVA: INSULINA ACTIVA ESTIMADA (IOB) ====================== -->
+  <script type="text/jsx">
+    const { useState, useMemo } = React;
+    const { cn, fmt, toLocalDateTimeInput, timeLabel, formatDurationMin } = window.__App;
+    const {
+      INSULIN_PROFILES,
+      getInsulinProfile,
+      generateIOBCurve,
+      generateActivityCurve
+    } = window.IOBEngine;
+
+    const CURVE_COLORS = ['#006A63', '#B45309', '#612F00', '#396092', '#93000A', '#0F3D6E'];
+
+    /* ---------- Gráfica Dinámica SVG (IOB residual o Actividad instantánea) ---------- */
+    const DynamicCurveChart = ({ title, subtitle, yUnit, curveData, decimals = 2, areaColor = '#00274E' }) => {
+      const { points, injections } = curveData;
+      const W = 340, H = 195, pad = { t: 16, r: 12, b: 28, l: 42 };
+      const iw = W - pad.l - pad.r;
+      const ih = H - pad.t - pad.b;
+
+      const minOff = points[0]?.offsetMin ?? -120;
+      const maxOff = points[points.length - 1]?.offsetMin ?? 240;
+      const spanOff = Math.max(1, maxOff - minOff);
+
+      let maxVal = 0;
+      points.forEach((p) => {
+        if (p.total > maxVal) maxVal = p.total;
+        p.perInjection.forEach((pi) => { if (pi.value > maxVal) maxVal = pi.value; });
+      });
+      const yMax = Math.max(decimals > 2 ? 0.01 : 0.5, maxVal * 1.18);
+
+      const xPos = (offsetMin) => pad.l + ((offsetMin - minOff) / spanOff) * iw;
+      const yPos = (v) => pad.t + ih - (v / yMax) * ih;
+      const nowX = xPos(0);
+
+      const pastPoints = points.filter((p) => p.offsetMin <= 0);
+      const futurePoints = points.filter((p) => p.offsetMin >= 0);
+
+      const buildLinePath = (pts, getter) =>
+        pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${xPos(p.offsetMin).toFixed(1)},${yPos(getter(p)).toFixed(1)}`).join(' ');
+
+      const buildAreaPath = (pts, getter) => {
+        if (pts.length < 2) return '';
+        const line = buildLinePath(pts, getter);
+        const lastX = xPos(pts[pts.length - 1].offsetMin).toFixed(1);
+        const firstX = xPos(pts[0].offsetMin).toFixed(1);
+        const baseY = (pad.t + ih).toFixed(1);
+        return `${line} L${lastX},${baseY} L${firstX},${baseY} Z`;
+      };
+
+      const ticks = [-120, -60, 0, 60, 120, 180, 240];
+
+      return (
+        <article className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-sm fade-up">
+          <div className="flex items-start justify-between gap-gutter-sm">
+            <div>
+              <h3 className="font-headline text-title-md text-light-on-surface">{title}</h3>
+              <p className="font-label text-label-sm text-light-on-surface-variant">{subtitle}</p>
+            </div>
+            <span className="font-mono text-label-sm px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-low text-light-on-surface-variant">
+              {yUnit}
+            </span>
+          </div>
+
+          <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={title}>
+            {/* Zona futura proyectada con fondo sutil */}
+            <rect x={nowX} y={pad.t} width={Math.max(0, pad.l + iw - nowX)} height={ih} fill="#F4F3F8" />
+
+            {/* Líneas horizontales de guía */}
+            {[0, 0.5, 1].map((f, i) => {
+              const yy = pad.t + ih - f * ih;
+              const val = yMax * f;
+              return (
+                <g key={i}>
+                  <line x1={pad.l} y1={yy} x2={W - pad.r} y2={yy} stroke="#DFE2ED" strokeWidth="1" strokeDasharray="3 3" />
+                  <text x={pad.l - 5} y={yy + 3} textAnchor="end" fontSize="9" fill="#43474F" fontFamily="Red Hat Mono">
+                    {val.toFixed(decimals)}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Curvas individuales por inyección */}
+            {injections.map((inj, idx) => {
+              const color = CURVE_COLORS[idx % CURVE_COLORS.length];
+              const dIndiv = buildLinePath(points, (p) => p.perInjection[idx]?.value || 0);
+              return (
+                <path key={inj.id} d={dIndiv} fill="none" stroke={color} strokeWidth="1.5" strokeDasharray="2 2" opacity="0.8" />
+              );
+            })}
+
+            {/* Área y línea acumulada: tiempo transcurrido (sólido) */}
+            {pastPoints.length > 1 && (
+              <>
+                <path d={buildAreaPath(pastPoints, (p) => p.total)} fill={areaColor} opacity="0.16" />
+                <path d={buildLinePath(pastPoints, (p) => p.total)} fill="none" stroke={areaColor} strokeWidth="2.5" />
+              </>
+            )}
+
+            {/* Área y línea acumulada: tiempo futuro proyectado (punteado) */}
+            {futurePoints.length > 1 && (
+              <>
+                <path d={buildAreaPath(futurePoints, (p) => p.total)} fill={areaColor} opacity="0.07" />
+                <path d={buildLinePath(futurePoints, (p) => p.total)} fill="none" stroke={areaColor} strokeWidth="2.5" strokeDasharray="5 4" />
+              </>
+            )}
+
+            {/* Marcador vertical "Ahora" */}
+            <line x1={nowX} y1={pad.t} x2={nowX} y2={pad.t + ih} stroke="#006A63" strokeWidth="1.5" strokeDasharray="3 2" />
+            <rect x={nowX - 18} y={2} width="36" height="13" rx="6" fill="#006A63" />
+            <text x={nowX} y={11} textAnchor="middle" fontSize="8" fill="#FFFFFF" fontWeight="700" fontFamily="Instrument Sans">Ahora</text>
+
+            {/* Eje X tiempo */}
+            {ticks.map((tk) => {
+              const xx = xPos(tk);
+              const label = tk === 0 ? '0h' : `${tk > 0 ? '+' : ''}${tk / 60}h`;
+              return (
+                <text key={tk} x={xx} y={H - 8} textAnchor="middle" fontSize="9" fill="#43474F" fontFamily="Red Hat Mono">
+                  {label}
+                </text>
+              );
+            })}
+          </svg>
+
+          {/* Leyenda de pasado vs futuro + curvas individuales */}
+          <div className="flex flex-wrap items-center gap-x-gutter-md gap-y-gutter-xs pt-gutter-xs border-t border-light-outline-variant/50 font-label text-label-sm text-light-on-surface-variant">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-4 h-0.5 inline-block" style={{ background: areaColor }} /> Total transcurrido
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-4 h-0.5 inline-block border-t-2 border-dashed" style={{ borderColor: areaColor }} /> Total proyectado
+            </span>
+            {injections.map((inj, idx) => (
+              <span key={inj.id} className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: CURVE_COLORS[idx % CURVE_COLORS.length] }} />
+                {fmt(inj.dose, 1)}U ({timeLabel(inj.injectionTimestamp)})
+              </span>
+            ))}
+          </div>
+        </article>
+      );
+    };
+
+    const InsulinaActivaScreen = ({ injections, iobState, activityState, nowMs, onSaveInjection, onDeleteInjection }) => {
+      const [insulinType, setInsulinType] = useState('ultrarrapida');
+      const [dose, setDose] = useState('');
+      const [whenLocal, setWhenLocal] = useState(() => toLocalDateTimeInput(new Date()));
+      const [editingId, setEditingId] = useState(null);
+      const [formError, setFormError] = useState('');
+
+      const selectedProfile = useMemo(() => getInsulinProfile(insulinType), [insulinType]);
+
+      const resetForm = () => {
+        setEditingId(null);
+        setDose('');
+        setInsulinType('ultrarrapida');
+        setWhenLocal(toLocalDateTimeInput(new Date()));
+        setFormError('');
+      };
+
+      const startEdit = (inj) => {
+        setEditingId(inj.id);
+        setInsulinType(inj.insulinType || 'ultrarrapida');
+        setDose(String(inj.dose));
+        setWhenLocal(toLocalDateTimeInput(inj.injectionTimestamp));
+        setFormError('');
+      };
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        setFormError('');
+        const dNum = parseFloat(dose);
+        if (!Number.isFinite(dNum) || dNum <= 0 || dNum > 200) {
+          setFormError('Ingresa una dosis válida mayor a 0 U (máx. 200 U).');
+          return;
+        }
+        const parsedDate = new Date(whenLocal);
+        if (isNaN(parsedDate.getTime())) {
+          setFormError('Fecha y hora de administración inválidas.');
+          return;
+        }
+        if (parsedDate.getTime() > Date.now() + 60000) {
+          setFormError('La hora de administración no puede estar en el futuro.');
+          return;
+        }
+
+        const prof = getInsulinProfile(insulinType);
+        try {
+          await onSaveInjection({
+            id: editingId || undefined,
+            dose: Number(dNum.toFixed(2)),
+            injectionTimestamp: parsedDate.toISOString(),
+            insulinType: prof.type,
+            onsetMinutes: prof.onsetMinutes,
+            peakMinutes: prof.peakMinutes,
+            diaMinutes: prof.diaMinutes,
+            curveVersion: prof.curveVersion
+          });
+          resetForm();
+        } catch (err) {
+          setFormError(err.message || 'No se pudo guardar la inyección.');
+        }
+      };
+
+      const iobCurve = useMemo(() => generateIOBCurve(injections, nowMs, 120, 240, 5), [injections, nowMs]);
+      const actCurve = useMemo(() => generateActivityCurve(injections, nowMs, 120, 240, 5), [injections, nowMs]);
+
+      const lastUpdateStr = useMemo(() => {
+        const d = new Date(nowMs);
+        return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+      }, [nowMs]);
+
+      const integrityBadge = () => {
+        if (iobState.status === 'unavailable') {
+          return { cls: 'bg-light-error-container text-light-on-error-container', txt: 'Estimación no disponible' };
+        }
+        if (iobState.status === 'no_records') {
+          return { cls: 'bg-light-surface-container text-light-on-surface-variant', txt: 'Sin registros activos' };
+        }
+        if (iobState.status === 'partial') {
+          return { cls: 'bg-warning-container text-on-warning-container', txt: 'Registros con inconsistencia temporal' };
+        }
+        return { cls: 'bg-light-secondary-container text-light-on-secondary-container', txt: 'Registros íntegros' };
+      };
+
+      const badge = integrityBadge();
+
+      return (
+        <div className="px-page-margin pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-lg">
+          {/* Header */}
+          <header className="flex flex-col gap-gutter-xs">
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <h1 className="font-headline text-headline-md text-light-on-surface">Insulina activa estimada</h1>
+              <span className={cn('px-gutter-sm py-gutter-xs rounded-full font-label text-label-sm shrink-0', badge.cls)}>
+                {badge.txt}
+              </span>
+            </div>
+            <p className="font-body text-body-md text-light-on-surface-variant">
+              Modelo exponencial curvilíneo para lapiceros (MDI). Última actualización: <strong className="font-mono text-light-on-surface">{lastUpdateStr}</strong>
+            </p>
+          </header>
+
+          {/* Tarjeta Resumen Principal */}
+          <article className="rounded-lg bg-light-primary text-light-on-primary p-gutter-xl flex flex-col gap-gutter-md fade-up">
+            <div className="flex items-start justify-between gap-gutter-sm">
+              <div>
+                <div className="font-label text-label-md">
+                  <TermButton termKey="iob" label="IOB total estimada" lightText />
+                </div>
+                {iobState.status === 'unavailable' ? (
+                  <p className="font-headline text-title-lg text-light-error-container mt-1">Estimación no disponible</p>
+                ) : (
+                  <div className="flex items-baseline gap-gutter-xs mt-1">
+                    <span className="font-headline text-display-lg-mobile tabular-nums">{fmt(iobState.totalIOB, 2)}</span>
+                    <span className="font-headline text-title-lg text-light-on-primary-container">U</span>
+                  </div>
+                )}
+              </div>
+              <div className="text-right">
+                <span className="font-label text-label-sm text-light-on-primary-container block">Inyecciones activas</span>
+                <span className="font-mono text-title-lg tabular-nums">{iobState.activeCount}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-gutter-md pt-gutter-md border-t border-light-on-primary/20">
+              <div className="rounded-md bg-light-primary-container p-gutter-md">
+                <span className="font-label text-label-sm text-light-on-primary-container block">Actividad instantánea</span>
+                <span className="font-mono text-title-md tabular-nums">
+                  {activityState.status === 'unavailable' ? 'No disponible' : `${fmt(activityState.totalActivityPerMin, 4)} U/min`}
+                </span>
+              </div>
+              <div className="rounded-md bg-light-primary-container p-gutter-md">
+                <span className="font-label text-label-sm text-light-on-primary-container block">Equivalente por hora</span>
+                <span className="font-mono text-title-md tabular-nums">
+                  {activityState.status === 'unavailable' ? 'No disponible' : `${fmt(activityState.totalActivityPerHour, 2)} U/h`}
+                </span>
+              </div>
+            </div>
+
+            {iobState.status === 'no_records' && (
+              <p className="font-label text-label-sm text-light-on-primary-container">
+                No hay inyecciones registradas todavía. Registra una dosis abajo para visualizar su curva de acción.
+              </p>
+            )}
+            {iobState.status === 'ok' && iobState.totalIOB === 0 && (
+              <p className="font-label text-label-sm text-light-on-primary-container">
+                IOB estimada en 0,00 U según la duración modelada. Nota: IOB = 0 no garantiza ausencia de efecto hipoglucemiante.
+              </p>
+            )}
+          </article>
+
+          {/* Formulario: Registrar / Editar Inyección (ÚNICAMENTE 2 opciones de insulina) */}
+          <form onSubmit={handleSubmit} className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-title-lg text-light-on-surface">
+                {editingId ? 'Editar inyección' : 'Registrar inyección'}
+              </h2>
+              {editingId && (
+                <button type="button" onClick={resetForm} className="font-label text-label-md text-light-primary no-tap">
+                  Cancelar edición
+                </button>
+              )}
+            </div>
+
+            {/* Selector estricto: Únicamente 2 tipos de insulina */}
+            <div className="flex flex-col gap-gutter-xs">
+              <span className="font-label text-label-md text-light-on-surface-variant">Tipo de insulina</span>
+              <div className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded-md bg-light-surface-container border border-light-outline-variant/60">
+                {Object.values(INSULIN_PROFILES).map((prof) => {
+                  const selected = insulinType === prof.type;
+                  return (
+                    <button key={prof.type} type="button" onClick={() => setInsulinType(prof.type)}
+                      className={cn('py-gutter-sm px-gutter-sm rounded-sm font-label text-label-md transition-colors',
+                        selected ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant hover:text-light-on-surface')}>
+                      {prof.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="font-label text-label-sm text-light-on-surface-variant">
+                Perfil experimental: Inicio <strong>{selectedProfile.onsetMinutes} min</strong> · Pico <strong>{selectedProfile.peakMinutes} min</strong> · Duración <strong>{selectedProfile.diaMinutes} min</strong>
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-gutter-md">
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-light-on-surface-variant">Unidades (U)</span>
+                <input type="number" step="0.5" min="0.1" max="200" inputMode="decimal" required value={dose} onChange={(e) => setDose(e.target.value)} placeholder="Ej. 4.5"
+                  className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md tabular-nums focus:border-light-primary focus:outline-none" />
+              </label>
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-light-on-surface-variant">Fecha y hora</span>
+                <input type="datetime-local" required value={whenLocal} onChange={(e) => setWhenLocal(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-sm py-gutter-sm font-mono text-label-md tabular-nums focus:border-light-primary focus:outline-none" />
+              </label>
+            </div>
+
+            {formError && <div className="rounded-md bg-light-error-container/70 text-light-on-error-container font-label text-label-md px-gutter-md py-gutter-sm">{formError}</div>}
+
+            <button type="submit" className="w-full inline-flex items-center justify-center gap-gutter-sm py-gutter-md px-gutter-lg rounded-md bg-light-secondary text-light-on-secondary font-label text-label-lg hover:opacity-90">
+              <Icon name={editingId ? 'save' : 'add_circle'} className="text-title-md" />
+              <span>{editingId ? 'Guardar cambios' : 'Registrar inyección'}</span>
+            </button>
+          </form>
+
+          {/* Dos Gráficas Dinámicas */}
+          <DynamicCurveChart
+            title="Gráfica 1: Insulina activa residual"
+            subtitle="Curvas individuales y acumulada (U activas vs. tiempo)"
+            yUnit="U"
+            curveData={iobCurve}
+            decimals={2}
+            areaColor="#00274E"
+          />
+
+          <DynamicCurveChart
+            title="Gráfica 2: Actividad farmacodinámica instantánea"
+            subtitle="Tasa estimada de acción de insulina (-dIOB/dt)"
+            yUnit="U/min"
+            curveData={actCurve}
+            decimals={3}
+            areaColor="#006A63"
+          />
+
+          {/* Detalle individual de inyecciones registradas */}
+          <section className="flex flex-col gap-gutter-sm">
+            <h2 className="font-headline text-title-lg text-light-on-surface">Inyecciones registradas ({injections.length})</h2>
+            {injections.length === 0 ? (
+              <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg text-center font-body text-body-md text-light-on-surface-variant">
+                Ausencia de registros. Agrega una dosis arriba para iniciar el seguimiento curvilíneo.
+              </div>
+            ) : (
+              iobState.details.map((item) => {
+                const inj = item.injection;
+                const profLabel = inj.insulinType === 'rapida' ? 'Insulina rápida/regular' : 'Insulina ultrarrápida';
+                return (
+                  <article key={inj.id} className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-sm fade-up">
+                    <div className="flex items-start justify-between gap-gutter-sm">
+                      <div>
+                        <div className="flex items-center gap-gutter-xs">
+                          <span className="font-mono text-title-md font-bold text-light-primary">{fmt(inj.dose, 2)} U</span>
+                          <span className="px-gutter-sm py-0.5 rounded-full bg-light-surface-container-low font-label text-label-sm text-light-on-surface-variant">
+                            {profLabel}
+                          </span>
+                        </div>
+                        <p className="font-label text-label-sm text-light-on-surface-variant mt-0.5 tabular-nums">
+                          Administrada: {new Date(inj.injectionTimestamp).toLocaleString('es', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-gutter-xs">
+                        <button type="button" onClick={() => startEdit(inj)} aria-label="Editar inyección" className="p-gutter-xs rounded-full text-light-primary hover:bg-light-surface-container no-tap">
+                          <Icon name="edit" className="text-title-md" />
+                        </button>
+                        <button type="button" onClick={() => onDeleteInjection(inj.id)} aria-label="Eliminar inyección" className="p-gutter-xs rounded-full text-light-error hover:bg-light-error-container/40 no-tap">
+                          <Icon name="delete" className="text-title-md" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {!item.valid ? (
+                      <p className="font-label text-label-sm text-light-error">{item.error}</p>
+                    ) : (
+                      <div className="grid grid-cols-3 gap-gutter-xs pt-gutter-xs border-t border-light-outline-variant/50 text-center">
+                        <div>
+                          <p className="font-label text-label-sm text-light-on-surface-variant">IOB actual</p>
+                          <p className="font-mono text-mono-md text-light-primary font-semibold">{fmt(item.iob, 2)} U</p>
+                        </div>
+                        <div>
+                          <p className="font-label text-label-sm text-light-on-surface-variant">Transcurrido</p>
+                          <p className="font-mono text-label-md text-light-on-surface">{formatDurationMin(item.elapsedMinutes)}</p>
+                        </div>
+                        <div>
+                          <p className="font-label text-label-sm text-light-on-surface-variant">Restante</p>
+                          <p className="font-mono text-label-md text-light-on-surface">{item.isActive ? formatDurationMin(item.remainingMinutes) : 'Finalizada'}</p>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                );
+              })
+            )}
+          </section>
+
+          {/* Advertencia obligatoria de seguridad y limitaciones */}
+          <aside className="rounded-lg bg-warning-container/60 border border-warning/30 p-gutter-md flex flex-col gap-gutter-xs">
+            <div className="flex items-center gap-gutter-xs font-label text-label-md text-on-warning-container">
+              <Icon name="warning" className="text-title-md" />
+              <span>Advertencia educativa y experimental</span>
+            </div>
+            <p className="font-body text-label-md text-on-warning-container leading-relaxed">
+              La insulina activa mostrada es una estimación matemática basada en las inyecciones registradas. La actividad real puede variar según la absorción, la actividad física y otros factores fisiológicos.
+            </p>
+            <p className="font-label text-label-sm text-on-warning-container/85">
+              Adaptación exponencial inspirada en OpenAPS (no oficial, pendiente de validación clínica para MDI). No emite recomendaciones automáticas de dosis ni sustituye el criterio médico.
+            </p>
+          </aside>
+        </div>
+      );
+    };
+
+    window.InsulinaActivaScreen = InsulinaActivaScreen;
+  </script>
 
   <!-- ====================== PANTALLA 3: FRANJAS HORARIAS ====================== -->
   <script type="text/jsx">
     const { useState, useMemo } = React;
     const { cn, fmt, gPerU, factorSubida1g, findFranja, nowTime } = window.__App;
 
-    const Franjas = ({ user, perfil, franjas, onSaveFranja, onDeleteFranja, onSavePerfil }) => {
+    const Franjas = ({ perfil, franjas, onSaveFranja, onSavePerfil }) => {
       const [editing, setEditing] = useState({});
       const [draft, setDraft] = useState({});
       const ahora = nowTime();
@@ -1040,28 +2356,25 @@
 
       return (
         <div className="flex flex-col">
-          {/* Header */}
           <header className="px-page-margin pt-gutter-xl pb-gutter-md flex items-start justify-between gap-gutter-sm flex-col sm:flex-row">
             <div>
               <h1 className="font-headline text-headline-md text-light-on-surface">Franjas Horarias</h1>
               <p className="font-body text-body-md text-light-on-surface-variant">
-                Configura tus ratios, sensibilidad (ISF) y subida por 1g de CHO.
+                Configura tus ratios, sensibilidad (ISF) y subida por 1g de CHO. Toca cualquier término subrayado para ver su definición.
               </p>
             </div>
-            {/* DIA selector */}
             <div className="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-md bg-light-surface-container-low border border-light-outline-variant/60 w-full sm:w-auto">
               <Icon name="hourglass_top" className="text-light-primary text-title-md" />
               <label className="flex items-center gap-gutter-xs flex-1">
-                <span className="font-label text-label-md text-light-on-surface-variant">Duración insulina (DIA)</span>
-                <input type="number" step="0.1" min="3" max="5" inputMode="decimal" value={perfil?.dia_horas ?? 3.5}
-                  onChange={(e)=>onSavePerfil({ ...perfil, dia_horas: clamp(parseFloat(e.target.value)||3.5, 3.0, 5.0) })}
+                <span className="font-label text-label-md text-light-on-surface-variant">Duración referencia</span>
+                <input type="number" step="0.1" min="3" max="6" inputMode="decimal" value={perfil?.dia_horas ?? 3.5}
+                  onChange={(e)=>onSavePerfil({ ...perfil, dia_horas: clamp(parseFloat(e.target.value)||3.5, 3.0, 6.0) })}
                   className="w-16 rounded-md border border-light-outline-variant bg-light-surface-container-lowest px-gutter-xs py-gutter-xs font-mono text-mono-md tabular-nums text-light-on-surface focus:outline-none"/>
                 <span className="font-label text-label-md text-light-on-surface-variant">h</span>
               </label>
             </div>
           </header>
 
-          {/* Cards */}
           <main className="px-page-margin flex-1 flex flex-col gap-gutter-md">
             {franjas.map((f) => {
               const isEditing = !!editing[f.id];
@@ -1106,9 +2419,11 @@
                   </header>
 
                   <div className="grid grid-cols-3 gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant/60">
-                    {/* Ratio comida */}
+                    {/* Ratio comida interactivo */}
                     <div>
-                      <p className="font-label text-label-md text-light-on-surface-variant">Ratio comida</p>
+                      <div className="font-label text-label-md text-light-on-surface-variant">
+                        <TermButton termKey="ratio_comida" label="Ratio comida" />
+                      </div>
                       {isEditing ? (
                         <div className="flex items-center gap-gutter-xs mt-gutter-xs">
                           <input type="number" step="0.01" inputMode="decimal" value={d.u_por_inter} onChange={(e)=>updateD(f.id,'u_por_inter',e.target.value)}
@@ -1119,9 +2434,11 @@
                         <p className="font-mono text-mono-md tabular-nums text-light-on-surface mt-gutter-xs">{fmt(f.u_por_inter,2)} U/15g · 1:{fmt(gPU,2)} g</p>
                       )}
                     </div>
-                    {/* ISF */}
+                    {/* ISF interactivo */}
                     <div>
-                      <p className="font-label text-label-md text-light-on-surface-variant">ISF</p>
+                      <div className="font-label text-label-md text-light-on-surface-variant">
+                        <TermButton termKey="isf" label="ISF" />
+                      </div>
                       {isEditing ? (
                         <input type="number" step="0.1" inputMode="decimal" value={d.isf} onChange={(e)=>updateD(f.id,'isf',e.target.value)}
                           className="w-full mt-gutter-xs rounded-sm border border-light-primary bg-light-surface-container-low px-gutter-xs py-gutter-xs font-mono text-mono-md tabular-nums text-light-on-surface focus:outline-none"/>
@@ -1129,9 +2446,11 @@
                         <p className="font-mono text-mono-md tabular-nums text-light-on-surface mt-gutter-xs">{fmt(f.isf,0)} mg/dL/U</p>
                       )}
                     </div>
-                    {/* 1g CHO */}
+                    {/* 1g CHO interactivo */}
                     <div>
-                      <p className="font-label text-label-md text-light-on-surface-variant">1g CHO</p>
+                      <div className="font-label text-label-md text-light-on-surface-variant">
+                        <TermButton termKey="cho_1g" label="1g CHO" />
+                      </div>
                       <p className="font-mono text-mono-md tabular-nums text-light-on-surface mt-gutter-xs">+{fmt(f1g,2)} mg/dL</p>
                     </div>
                   </div>
@@ -1142,25 +2461,25 @@
         </div>
       );
     };
+
+    window.Franjas = Franjas;
   </script>
-    window.Bitacora = Bitacora;
 
   <!-- ====================== PANTALLA 4: BITÁCORA + AUDITORÍA 4h ====================== -->
   <script type="text/jsx">
-    const { useState, useMemo } = React;
-    const { cn, fmt, todayLabel, timeLabel, gPerU, factorSubida1g, findFranja, estadoAuditoria } = window.__App;
+    const { useState } = React;
+    const { cn, fmt, todayLabel, timeLabel, findFranja, estadoAuditoria } = window.__App;
 
     const ETIQUETA_META = {
-      entreno:       { icon: 'fitness_center', label: 'Entreno' },
-      grasa_proteina:{ icon: 'restaurant_menu', label: 'Alta en grasa' },
-      estres:        { icon: 'sentiment_stressed', label: 'Estrés' }
+      entreno:        { icon: 'fitness_center', label: 'Entreno' },
+      grasa_proteina: { icon: 'restaurant_menu', label: 'Alta en grasa' },
+      estres:         { icon: 'sentiment_stressed', label: 'Estrés' }
     };
 
-    const Bitacora = ({ user, perfil, franjas, bitacora, onSaveLog, onDeleteLog }) => {
+    const Bitacora = ({ franjas, bitacora, onSaveLog, onDeleteLog }) => {
       const [editing4h, setEditing4h] = useState(null);
       const [val4h, setVal4h] = useState('');
       const [nuevo, setNuevo] = useState(false);
-      // formulario nuevo registro
       const [nForm, setNForm] = useState({
         nombre: '', hora: '', glucosa_inicial: '', cho_gramos: '', insulina: '', etiquetas: []
       });
@@ -1179,9 +2498,8 @@
       const guardar4h = (log) => {
         const final = parseFloat(val4h);
         if (!final || final < 20) return;
-        // ingeniería inversa
         const franja = franjas.find((f) => f.id === log.franja_id) || franjas.find((f) => f.nombre === log.franja_nombre);
-        const isf = Number(franja?.isf ?? 45);
+        const isf = Number(franja?.isf ?? 15);
         const ajuste = (final - log.glucosa_inicial) / isf;
         const insReal = Number(log.insulina) + ajuste;
         const ratioRealU = log.intercambios > 0 ? insReal / log.intercambios : null;
@@ -1295,7 +2613,6 @@
             )}
             {bitacora.map((log) => {
               const st = estadoInfo(log.estado);
-              const franja = franjas.find((f) => f.id === log.franja_id) || {};
               return (
                 <article key={log.id} className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md fade-up">
                   <header className="flex items-start justify-between gap-gutter-sm">
@@ -1363,26 +2680,24 @@
         </div>
       );
     };
+
+    window.Bitacora = Bitacora;
   </script>
-    window.RatioBarChart = RatioBarChart; window.Mapa = Mapa;
 
   <!-- ====================== PANTALLA 5: MAPA DE SENSIBILIDAD ====================== -->
   <script type="text/jsx">
-    const { useState, useMemo } = React;
+    const { useMemo } = React;
     const { cn, fmt, gPerU } = window.__App;
 
-    /* ---------- Gráfica de barras agrupadas (SVG nativo) ---------- */
     const RatioBarChart = ({ data }) => {
-      // data: [{ nombre, configurado, real, alerta }]
       const W = 320, H = 240, pad = { t: 10, r: 8, b: 28, l: 28 };
       const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
       const maxV = Math.max(20, ...data.map((d) => Math.max(d.configurado, d.real || 0))) * 1.15;
       const barW = 10, gap = 4;
-      const groupW = iw / data.length;
+      const groupW = iw / Math.max(1, data.length);
       const y = (v) => pad.t + ih - (v / maxV) * ih;
       return (
         <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label="Gráfica de ratio configurado vs real por franja">
-          {/* gridlines */}
           {[0, 0.25, 0.5, 0.75, 1].map((f, i) => {
             const yy = pad.t + ih - f * ih;
             return <line key={i} x1={pad.l} y1={yy} x2={W - pad.r} y2={yy} stroke="#C3C6D0" strokeWidth="1" strokeDasharray="3 3" />;
@@ -1403,41 +2718,31 @@
               </g>
             );
           })}
-          {/* eje Y */}
           <text x={pad.l - 4} y={pad.t + 4} textAnchor="end" fontSize="9" fill="#43474F">{Math.round(maxV)}</text>
           <text x={pad.l - 4} y={pad.t + ih + 2} textAnchor="end" fontSize="9" fill="#43474F">0</text>
         </svg>
       );
     };
 
-    const Mapa = ({ user, perfil, franjas, bitacora }) => {
-      // Ratio real promedio (g/U) por franja, solo registros limpios con ratio_real
+    const Mapa = ({ franjas, bitacora }) => {
       const stats = useMemo(() => {
         const map = {};
         franjas.forEach((f) => {
           const limpios = bitacora.filter((b) => b.franja_id === f.id && b.es_limpio && b.ratio_real != null && b.estado !== 'pendiente');
           const ratioRealU = limpios.length ? limpios.reduce((s,b)=>s + Number(b.ratio_real),0) / limpios.length : null;
-          const gPUConf = gPerU(f.u_por_inter);     // g cubiertos por 1U (mayor = más sensible)
+          const gPUConf = gPerU(f.u_por_inter);
           const gPUReal = ratioRealU != null ? 15 / ratioRealU : null;
-          map[f.id] = {
-            franja: f,
-            n: limpios.length,
-            gPUConf,
-            gPUReal,
-            ratioRealU
-          };
+          map[f.id] = { franja: f, n: limpios.length, gPUConf, gPUReal, ratioRealU };
         });
         return map;
       }, [franjas, bitacora]);
 
-      // franja más sensible (mayor g/U real) con al menos 3 limpios
       const masSensible = useMemo(() => {
         const cand = Object.values(stats).filter((s) => s.n >= 3 && s.gPUReal != null);
         if (!cand.length) return null;
         return cand.reduce((a,b) => (b.gPUReal > a.gPUReal ? b : a));
       }, [stats]);
 
-      // franja con mayor resistencia (menor g/U real)
       const masResistente = useMemo(() => {
         const cand = Object.values(stats).filter((s) => s.n >= 3 && s.gPUReal != null);
         if (!cand.length) return null;
@@ -1464,7 +2769,6 @@
           </header>
 
           <main className="px-page-margin flex-1 flex flex-col gap-gutter-lg">
-            {/* Gráfica Recharts */}
             <article className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-lg fade-up">
               <header className="flex items-center justify-between gap-gutter-sm">
                 <h2 className="font-headline text-title-lg text-light-on-surface">Ratio por franja (g / U)</h2>
@@ -1485,12 +2789,10 @@
                 <RatioBarChart data={chartData} />
               </div>
 
-              {/* Tarjetas por franja */}
               <div className="grid grid-cols-1 gap-gutter-md">
                 {franjas.map((f) => {
                   const s = stats[f.id];
                   const diffPct = (s.gPUReal != null && s.gPUConf > 0) ? ((s.gPUConf - s.gPUReal) / s.gPUConf) * 100 : null;
-                  // diffPct > 0 = real menor g/U = más resistencia
                   const vsSensible = (masSensible && s.gPUReal != null && masSensible.gPUReal > 0)
                     ? Math.round(((masSensible.gPUReal - s.gPUReal) / masSensible.gPUReal) * 100) : null;
                   return (
@@ -1546,7 +2848,6 @@
               </div>
             </article>
 
-            {/* Highlight cards */}
             <section className="grid grid-cols-1 gap-gutter-md">
               {masResistente && (
                 <article className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex items-start gap-gutter-md fade-up">
@@ -1579,23 +2880,49 @@
         </div>
       );
     };
+
+    window.RatioBarChart = RatioBarChart;
+    window.Mapa = Mapa;
   </script>
-    window.AppShell = AppShell;
 
   <!-- ====================== APP SHELL + ESTADO GLOBAL ====================== -->
   <script type="text/jsx">
-    const { useState, useEffect, useCallback } = React;
-    const { DB, nowTime, gPerU, factorSubida1g, calcIOB, preBolusMin, estadoAuditoria, clamp, fmt } = window.__App;
+    const { useState, useEffect, useCallback, useMemo } = React;
+    const { DB, cn } = window.__App;
+    const { calculateTotalIOB, calculateTotalInsulinActivity, runIOBUnitTests } = window.IOBEngine;
 
     const AppShell = ({ session }) => {
       const [tab, setTab] = useState('calculadora');
       const [perfil, setPerfil] = useState(null);
       const [franjas, setFranjas] = useState([]);
       const [bitacora, setBitacora] = useState([]);
+      const [injections, setInjections] = useState([]);
+      const [nowMs, setNowMs] = useState(() => Date.now());
       const [loading, setLoading] = useState(true);
       const [toast, setToast] = useState(null);
+      const [activeTermKey, setActiveTermKey] = useState(null);
 
-      const uid = session?.user?.id || session?.user?.id;
+      const uid = session?.user?.id;
+
+      // Exponer apertura global de definiciones interactivas
+      useEffect(() => {
+        window.__openTermModal = (key) => setActiveTermKey(key);
+        return () => { window.__openTermModal = null; };
+      }, []);
+
+      // Actualización automática determinista basada en reloj UTC (sin contadores que resten unidades)
+      useEffect(() => {
+        const tick = () => setNowMs(Date.now());
+        const interval = setInterval(tick, 15000);
+        const onVis = () => { if (document.visibilityState === 'visible') tick(); };
+        window.addEventListener('focus', tick);
+        document.addEventListener('visibilitychange', onVis);
+        return () => {
+          clearInterval(interval);
+          window.removeEventListener('focus', tick);
+          document.removeEventListener('visibilitychange', onVis);
+        };
+      }, []);
 
       const showToast = (msg, kind = 'success') => {
         setToast({ msg, kind });
@@ -1605,14 +2932,17 @@
       const loadAll = useCallback(async () => {
         setLoading(true);
         try {
-          const [p, f, b] = await Promise.all([
+          const [p, f, b, injs] = await Promise.all([
             DB.getPerfil(uid),
             DB.getFranjas(uid),
-            DB.getBitacora(uid)
+            DB.getBitacora(uid),
+            DB.getInjections(uid)
           ]);
           setPerfil(p);
           setFranjas(f);
           setBitacora(b);
+          setInjections(injs);
+          setNowMs(Date.now());
         } catch (e) {
           showToast('No se pudieron cargar tus datos: ' + e.message, 'error');
         } finally {
@@ -1622,7 +2952,9 @@
 
       useEffect(() => { loadAll(); }, [loadAll]);
 
-      // ---- handlers ----
+      const iobState = useMemo(() => calculateTotalIOB(injections, nowMs), [injections, nowMs]);
+      const activityState = useMemo(() => calculateTotalInsulinActivity(injections, nowMs), [injections, nowMs]);
+
       const onChangeUnidad = async (m) => {
         const np = { ...perfil, unidad_cho: m };
         setPerfil(np);
@@ -1665,6 +2997,25 @@
         showToast('Registro eliminado');
       };
 
+      const onSaveInjection = async (inj) => {
+        const saved = await DB.saveInjection(uid, inj);
+        setInjections((prev) => {
+          const idx = prev.findIndex((x) => x.id === saved.id);
+          const next = idx >= 0 ? prev.map((x) => (x.id === saved.id ? saved : x)) : [saved, ...prev];
+          return next.sort((a, b) => Date.parse(b.injectionTimestamp) - Date.parse(a.injectionTimestamp));
+        });
+        setNowMs(Date.now());
+        showToast(inj.id ? 'Inyección actualizada' : 'Inyección registrada');
+      };
+
+      const onDeleteInjection = async (id) => {
+        if (!confirm('¿Eliminar esta inyección del cálculo de IOB?')) return;
+        await DB.deleteInjection(uid, id);
+        setInjections((prev) => prev.filter((x) => x.id !== id));
+        setNowMs(Date.now());
+        showToast('Inyección eliminada');
+      };
+
       const onLogout = async () => {
         await DB.signOut();
         location.reload();
@@ -1683,18 +3034,58 @@
         <div className="min-h-screen max-w-md mx-auto flex flex-col pb-24">
           <InstallBanner demoMode={window.__App.DEMO_MODE} onLogout={onLogout} user={session?.user} />
           <div className="flex-1">
-            {tab === 'calculadora' && <Calculadora user={session?.user} perfil={perfil} franjas={franjas} bitacora={bitacora} onSaveLog={onSaveLog} onChangeUnidad={onChangeUnidad} />}
-            {tab === 'franjas' && <Franjas user={session?.user} perfil={perfil} franjas={franjas} onSaveFranja={onSaveFranja} onSavePerfil={onSavePerfil} />}
-            {tab === 'bitacora' && <Bitacora user={session?.user} perfil={perfil} franjas={franjas} bitacora={bitacora} onSaveLog={onSaveLog} onDeleteLog={onDeleteLog} />}
-            {tab === 'mapa' && <Mapa user={session?.user} perfil={perfil} franjas={franjas} bitacora={bitacora} />}
+            {tab === 'calculadora' && (
+              <Calculadora
+                perfil={perfil}
+                franjas={franjas}
+                iobState={iobState}
+                onSaveLog={onSaveLog}
+                onChangeUnidad={onChangeUnidad}
+                onGoToIob={() => setTab('iob')}
+              />
+            )}
+            {tab === 'iob' && (
+              <InsulinaActivaScreen
+                injections={injections}
+                iobState={iobState}
+                activityState={activityState}
+                nowMs={nowMs}
+                onSaveInjection={onSaveInjection}
+                onDeleteInjection={onDeleteInjection}
+              />
+            )}
+            {tab === 'franjas' && (
+              <Franjas
+                perfil={perfil}
+                franjas={franjas}
+                onSaveFranja={onSaveFranja}
+                onSavePerfil={onSavePerfil}
+              />
+            )}
+            {tab === 'bitacora' && (
+              <Bitacora
+                franjas={franjas}
+                bitacora={bitacora}
+                onSaveLog={onSaveLog}
+                onDeleteLog={onDeleteLog}
+              />
+            )}
+            {tab === 'mapa' && (
+              <Mapa
+                franjas={franjas}
+                bitacora={bitacora}
+              />
+            )}
           </div>
-          {/* Footer disclaimer dentro de la app */}
+
           <footer className="px-page-margin py-gutter-md text-center">
             <p className="font-label text-label-md text-light-on-surface-variant">
-              🩺 GlucoFit es educativo. No sustituye el criterio de tu médico o endocrinólogo.
+              🩺 DBTcoaching es educativo. No sustituye el criterio de tu médico o endocrinólogo.
             </p>
           </footer>
-          <BottomNav current={tab} onNavigate={setTab} />
+
+          <BottomNav current={tab} onNavigate={setTab} activeIobCount={iobState.activeCount} />
+          <TermModal termKey={activeTermKey} onClose={() => setActiveTermKey(null)} />
 
           {toast && (
             <div className={cn('fixed bottom-24 inset-x-0 z-40 mx-auto max-w-md px-page-margin',
@@ -1709,7 +3100,6 @@
       );
     };
 
-    /* ---------- Root App: gestiona sesión ---------- */
     const App = () => {
       const [session, setSession] = useState(null);
       const [checking, setChecking] = useState(true);
@@ -1732,7 +3122,7 @@
         return (
           <div className="min-h-screen flex flex-col items-center justify-center gap-gutter-md">
             <div className="w-12 h-12 rounded-full border-4 border-light-primary/20 border-t-light-primary animate-spin" />
-            <p className="font-label text-label-md text-light-on-surface-variant">Iniciando GlucoFit…</p>
+            <p className="font-label text-label-md text-light-on-surface-variant">Iniciando DBTcoaching…</p>
           </div>
         );
       }
@@ -1740,47 +3130,26 @@
       return <AppShell session={session} />;
     };
 
-    /* ---------- mount ---------- */
+    window.AppShell = AppShell;
+    window.App = App;
+
     const root = ReactDOM.createRoot(document.getElementById('root'));
     root.render(<App />);
 
-    /* ---------- self-test de criterios de aceptación (consola) ---------- */
+    /* ---------- Ejecución de las 17 pruebas unitarias del motor IOB ---------- */
     (function selfTest() {
-      const { gPerU, factorSubida1g, preBolusMin, calcIOB, estadoAuditoria } = window.__App;
-      const results = [];
-      const assert = (name, got, want) => results.push({ name, got, want, ok: String(got) === String(want) });
-      // 2a: Rescate hipo 10 g
-      const isf = 45, gPU = gPerU(1.5); // 1U:10g → uPorInter = 15/10 = 1.5
-      const f1g = factorSubida1g(isf, gPU);  // 45/10 = 4.5
-      const hipo = Math.round((110 - 65) / f1g);
-      assert('Rescate Hipo 65→110 con ISF 45 y ratio 1:10 = 10 g', hipo, 10);
-      // 2b: 2 intercambios (30g) + 8 U → 4.0 U/intercambio y 3.75 g/U
-      const uInter = 8 / 2;
-      const gPerUnit = gPerU(uInter);
-      assert('2 inter (30g) + 8 U → 4.0 U/intercambio', uInter.toFixed(1), '4.0');
-      assert('2 inter (30g) + 8 U → 3.75 g/U', gPerUnit.toFixed(2), '3.75');
-      // 3: pre-bolus
-      assert('Pre-bolus 175 → 17 min', preBolusMin(175), 17);
-      assert('Pre-bolus 200 → 20 min', preBolusMin(200), 20);
-      assert('Pre-bolus 120 → 15 min', preBolusMin(120), 15);
-      // 5: IOB 8 U con DIA 4h, 2h después → 4 U
-      const logs = [{ fecha_hora: new Date(Date.now() - 2*3600*1000).toISOString(), insulina: 8 }];
-      const iob = calcIOB(logs, 4);
-      assert('IOB 8U DIA 4h 2h después → 4 U', iob.toFixed(2), '4.00');
-      // print
-      console.groupCollapsed('%c[GlucoFit] Self-test de aceptación', 'color:#00274E;font-weight:600');
-      results.forEach((r) => console.log(r.ok ? '✅' : '❌', r.name, '→', r.got, r.ok ? '' : `(esperado ${r.want})`));
-      console.log('Resumen:', results.filter(r=>r.ok).length + '/' + results.length, 'pasaron');
+      const results = runIOBUnitTests();
+      console.groupCollapsed('%c[DBTcoaching] Pruebas unitarias Motor IOB (17 criterios)', 'color:#00274E;font-weight:600');
+      results.forEach((r) => console.log(r.pass ? '✅' : '❌', `#${r.num} ${r.desc}`, r.detail ? `(${r.detail})` : ''));
+      console.log('Resumen:', results.filter((r) => r.pass).length + '/' + results.length, 'pasaron');
       console.groupEnd();
     })();
 
-    /* ---------- registrar service worker ---------- */
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW no registrado:', e));
       });
     }
   </script>
-    window.App = App;
 </body>
 </html>
