@@ -89,10 +89,22 @@
   </script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 
-  <!-- ====================== MOTOR MATEMÁTICO DETERMINISTA IOB ====================== -->
+  <!-- ====================== MÓDULO 1: MOTOR MATEMÁTICO DETERMINISTA IOB ====================== -->
   <script>
     (function () {
-      const CURVE_VERSION = '1.0.0-edu-exp';
+      /**
+       * Motor determinista de Insulina Activa (IOB) y Actividad Farmacodinámica.
+       * Modelo exponencial generalizado inspirado en OpenAPS con retraso explícito de inicio (O)
+       * y sin singularidad cuando el pico (P) está en la mitad del intervalo [O, T].
+       *
+       * PERFILES EXPERIMENTALES:
+       * - Insulina ultrarrápida: Inicio 10 min, Pico 90 min, Duración 240 min (4 horas).
+       * - Insulina rápida/regular: Inicio 30 min, Pico 150 min, Duración 300 min (5 horas).
+       *
+       * NOTA: La duración de 240 min es un parámetro del modelo experimental, NO una garantía
+       * de que el efecto fisiológico de la insulina haya terminado.
+       */
+      const CURVE_VERSION = '1.1.0-edu-exp-240';
 
       const INSULIN_PROFILES = Object.freeze({
         ultrarrapida: Object.freeze({
@@ -100,7 +112,7 @@
           label: 'Insulina ultrarrápida',
           onsetMinutes: 10,
           peakMinutes: 90,
-          diaMinutes: 210,
+          diaMinutes: 240,
           curveVersion: CURVE_VERSION
         }),
         rapida: Object.freeze({
@@ -129,6 +141,7 @@
         return { valid: true, O, P, T };
       }
 
+      // Tiempo transcurrido exclusivamente desde injectionTimestamp en milisegundos
       function calculateElapsedMinutes(injectionTimestamp, nowMs = Date.now()) {
         if (!injectionTimestamp) return NaN;
         const injMs = typeof injectionTimestamp === 'number' ? injectionTimestamp : Date.parse(String(injectionTimestamp));
@@ -214,15 +227,32 @@
         return Math.min(1.0, Math.max(0.0, curve.remFractionGrid[idx] - (partialArea / curve.Z)));
       }
 
+      function resolveProfileForInjection(injection) {
+        const base = getInsulinProfile(injection.insulinType);
+        // Asegura que ultrarrápida utilice la duración actualizada de 240 min en el motor
+        if (base.type === 'ultrarrapida') {
+          return {
+            type: 'ultrarrapida',
+            onsetMinutes: Number.isFinite(Number(injection.onsetMinutes)) ? Number(injection.onsetMinutes) : 10,
+            peakMinutes: Number.isFinite(Number(injection.peakMinutes)) ? Number(injection.peakMinutes) : 90,
+            diaMinutes: 240,
+            curveVersion: CURVE_VERSION
+          };
+        }
+        return {
+          type: 'rapida',
+          onsetMinutes: Number.isFinite(Number(injection.onsetMinutes)) ? Number(injection.onsetMinutes) : 30,
+          peakMinutes: Number.isFinite(Number(injection.peakMinutes)) ? Number(injection.peakMinutes) : 150,
+          diaMinutes: Number.isFinite(Number(injection.diaMinutes)) ? Number(injection.diaMinutes) : 300,
+          curveVersion: CURVE_VERSION
+        };
+      }
+
       function calculateSingleInjectionIOB(injection, nowMs = Date.now()) {
         if (!injection || typeof injection !== 'object') return { valid: false, error: 'Registro inválido' };
-        const dose = Number(injection.dose);
+        const dose = Number(injection.dose ?? injection.insulina_administrada);
         if (!Number.isFinite(dose) || dose <= 0 || dose > 200) return { valid: false, error: 'Dosis inválida' };
-        const profile = {
-          type: injection.insulinType, onsetMinutes: Number(injection.onsetMinutes),
-          peakMinutes: Number(injection.peakMinutes), diaMinutes: Number(injection.diaMinutes),
-          curveVersion: injection.curveVersion || CURVE_VERSION
-        };
+        const profile = resolveProfileForInjection(injection);
         const pVal = validateInsulinProfile(profile);
         if (!pVal.valid) return { valid: false, error: pVal.error };
 
@@ -239,13 +269,9 @@
 
       function calculateSingleInjectionActivity(injection, nowMs = Date.now()) {
         if (!injection || typeof injection !== 'object') return { valid: false, error: 'Registro inválido' };
-        const dose = Number(injection.dose);
+        const dose = Number(injection.dose ?? injection.insulina_administrada);
         if (!Number.isFinite(dose) || dose <= 0 || dose > 200) return { valid: false, error: 'Dosis inválida' };
-        const profile = {
-          type: injection.insulinType, onsetMinutes: Number(injection.onsetMinutes),
-          peakMinutes: Number(injection.peakMinutes), diaMinutes: Number(injection.diaMinutes),
-          curveVersion: injection.curveVersion || CURVE_VERSION
-        };
+        const profile = resolveProfileForInjection(injection);
         const pVal = validateInsulinProfile(profile);
         if (!pVal.valid) return { valid: false, error: pVal.error };
 
@@ -299,8 +325,9 @@
       function generateIOBCurve(injections, nowMs = Date.now(), windowBeforeMin = 120, windowAfterMin = 240, stepMin = 5) {
         const points = [];
         const validInjs = (injections || []).filter((inj) => {
+          const prof = resolveProfileForInjection(inj);
           const t = calculateElapsedMinutes(inj.injectionTimestamp, nowMs);
-          return Number.isFinite(t) && t >= 0 && t <= Number(inj.diaMinutes) + windowBeforeMin;
+          return Number.isFinite(t) && t >= 0 && t <= prof.diaMinutes + windowBeforeMin;
         });
         for (let offset = -windowBeforeMin; offset <= windowAfterMin; offset += stepMin) {
           const sampleMs = nowMs + offset * 60000;
@@ -321,8 +348,9 @@
       function generateActivityCurve(injections, nowMs = Date.now(), windowBeforeMin = 120, windowAfterMin = 240, stepMin = 5) {
         const points = [];
         const validInjs = (injections || []).filter((inj) => {
+          const prof = resolveProfileForInjection(inj);
           const t = calculateElapsedMinutes(inj.injectionTimestamp, nowMs);
-          return Number.isFinite(t) && t >= 0 && t <= Number(inj.diaMinutes) + windowBeforeMin;
+          return Number.isFinite(t) && t >= 0 && t <= prof.diaMinutes + windowBeforeMin;
         });
         for (let offset = -windowBeforeMin; offset <= windowAfterMin; offset += stepMin) {
           const sampleMs = nowMs + offset * 60000;
@@ -340,6 +368,46 @@
         return { points, injections: validInjs };
       }
 
+      /**
+       * ARQUITECTURA DOCUMENTADA: Evaluación de Corrección en presencia de IOB
+       * Referencia clínica (Walsh / OpenAPS / Loop / calculadoras de bolo validadas):
+       * - En sistemas clínicamente validados, NO se descuenta ciegamente toda la IOB total de una corrección,
+       *   ya que la fracción de IOB destinada a cubrir carbohidratos ingeridos previamente (meal IOB)
+       *   es necesaria para metabolizar dichos carbohidratos.
+       * - Solo la insulina residual atribuible a correcciones previas o exceso sobre la cobertura de CHO
+       *   (net/correction IOB) se considera en el ajuste de corrección, incorporando además el impacto de CHO
+       *   pendiente de absorción (COB) y tendencia glucémica.
+       * - ESTADO ACTUAL: Recomendaciones automáticas de descuento de dosis DESHABILITADAS hasta completar
+       *   validación clínica para usuarios MDI. Se expone la corrección teórica pura, la IOB acumulada
+       *   y la advertencia de posible superposición / apilamiento (stacking).
+       */
+      function evaluateCorrectionWithIOB({ currentBg, targetBg, isf, totalIOB, autoDiscountEnabled = false }) {
+        const g = Number(currentBg) || 0;
+        const t = Number(targetBg) || 100;
+        const sens = Number(isf) || 15;
+        const iob = Number.isFinite(Number(totalIOB)) ? Math.max(0, Number(totalIOB)) : 0;
+        const theoreticalCorrection = Math.max(0, (g - t) / sens);
+        const hasActiveIOB = iob > 0.004;
+        const hasStackingRisk = hasActiveIOB && theoreticalCorrection > 0;
+
+        // Hook preparado para futura integración validada (actualmente deshabilitado por seguridad)
+        const adjustedCorrection = autoDiscountEnabled
+          ? Math.max(0, theoreticalCorrection - iob)
+          : theoreticalCorrection;
+
+        return {
+          theoreticalCorrection,
+          activeIOB: iob,
+          hasActiveIOB,
+          hasStackingRisk,
+          autoDiscountEnabled: false,
+          adjustedCorrection,
+          warningMessage: hasActiveIOB
+            ? 'Existe insulina activa procedente de inyecciones anteriores. Una corrección adicional podría superponer sus efectos y aumentar el riesgo de hipoglucemia.'
+            : null
+        };
+      }
+
       function openApsReferenceFraction(t, P, T) {
         if (t <= 0) return 1.0;
         if (t >= T) return 0.0;
@@ -352,22 +420,22 @@
       function runIOBUnitTests() {
         const tests = [];
         const check = (num, desc, pass) => tests.push({ num, desc, pass: Boolean(pass) });
-        const ultra = getInsulinProfile('ultrarrapida');
-        const now = Date.UTC(2026, 11, 6, 12, 0, 0);
+        const ultra = getInsulinProfile('ultrarrapida'); // O=10, P=90, T=240
+        const now = Date.UTC(2026, 11, 9, 12, 0, 0);
         const makeInj = (dose, minsAgo, prof = ultra, id = 't1') => ({
           id, dose, injectionTimestamp: new Date(now - minsAgo * 60000).toISOString(),
           insulinType: prof.type, onsetMinutes: prof.onsetMinutes, peakMinutes: prof.peakMinutes, diaMinutes: prof.diaMinutes, curveVersion: prof.curveVersion
         });
 
-        check(1, 'IOB inicial = dosis', Math.abs(calculateSingleInjectionIOB(makeInj(6, 0), now).iob - 6) < 1e-12);
-        check(2, 'IOB constante en retraso inicio', calculateSingleInjectionIOB(makeInj(6, 5), now).iob === 6 && calculateSingleInjectionIOB(makeInj(6, 9.99), now).iob === 6);
-        const s3 = [10, 40, 80, 120, 160, 210].map((m) => calculateSingleInjectionIOB(makeInj(6, m), now).iob);
-        check(3, 'IOB monótona decreciente', s3.every((v, i) => i === 0 || v < s3[i - 1]));
-        check(4, 'IOB = 0 al finalizar DIA', calculateSingleInjectionIOB(makeInj(6, 210), now).iob === 0);
+        check(1, 'Ultrarrápida configurada a 240 min e IOB inicial = dosis', ultra.diaMinutes === 240 && Math.abs(calculateSingleInjectionIOB(makeInj(6, 0), now).iob - 6) < 1e-12);
+        check(2, 'IOB constante en retraso inicio (10 min)', calculateSingleInjectionIOB(makeInj(6, 5), now).iob === 6 && calculateSingleInjectionIOB(makeInj(6, 9.99), now).iob === 6);
+        const s3 = [10, 45, 90, 140, 190, 240].map((m) => calculateSingleInjectionIOB(makeInj(6, m), now).iob);
+        check(3, 'IOB monótona decreciente hasta 240 min', s3.every((v, i) => i === 0 || v < s3[i - 1]));
+        check(4, 'IOB = 0 al finalizar DIA (240 min)', calculateSingleInjectionIOB(makeInj(6, 210), now).iob > 0 && calculateSingleInjectionIOB(makeInj(6, 240), now).iob === 0);
         check(5, 'Actividad = 0 antes inicio', calculateSingleInjectionActivity(makeInj(6, 5), now).activityPerMin === 0);
         const aPeak = calculateSingleInjectionActivity(makeInj(6, 90), now).activityPerMin;
-        check(6, 'Actividad máxima en pico', aPeak > calculateSingleInjectionActivity(makeInj(6, 89.5), now).activityPerMin && aPeak > calculateSingleInjectionActivity(makeInj(6, 90.5), now).activityPerMin);
-        check(7, 'Actividad = 0 al finalizar DIA', calculateSingleInjectionActivity(makeInj(6, 210), now).activityPerMin === 0);
+        check(6, 'Actividad máxima en pico (90 min)', aPeak > calculateSingleInjectionActivity(makeInj(6, 89.5), now).activityPerMin && aPeak > calculateSingleInjectionActivity(makeInj(6, 90.5), now).activityPerMin);
+        check(7, 'Actividad = 0 al finalizar DIA (240 min)', calculateSingleInjectionActivity(makeInj(6, 240), now).activityPerMin === 0);
         const curve = getPrecomputedCurve(ultra);
         check(8, 'Integral normalizada = 1', Math.abs(simpsonIntegrate((u) => curve.gFn(u) / curve.Z, 0, curve.L, 2000) - 1.0) < 1e-11);
         check(9, 'Integral actividad = dosis', Math.abs(simpsonIntegrate((t) => calculateSingleInjectionActivity(makeInj(7.5, t), now).activityPerMin, 0, ultra.diaMinutes, 1000) - 7.5) < 1e-8);
@@ -382,12 +450,12 @@
         const r13 = JSON.parse(localStorage.getItem('dbt.t13') || '[]');
         localStorage.removeItem('dbt.t13');
         check(13, 'Persistencia localStorage', r13.length === 1 && r13[0].dose === 4);
-        const refUtc = Date.parse('2026-12-06T15:15:00.000Z');
-        check(14, 'Invariante zona horaria', Math.abs(calculateSingleInjectionIOB({ ...makeInj(5, 0), injectionTimestamp: '2026-12-06T14:00:00.000Z' }, refUtc).iob - calculateSingleInjectionIOB({ ...makeInj(5, 0), injectionTimestamp: '2026-12-06T08:00:00.000-06:00' }, refUtc).iob) < 1e-12);
-        const symProf = { type: 'ultrarrapida', onsetMinutes: 10, peakMinutes: 110, diaMinutes: 210, curveVersion: 'sym-test' };
-        check(15, 'Sin singularidad P en mitad', Math.abs(calculateSingleInjectionIOB(makeInj(8, 110, symProf), now).iob - 4.0) < 1e-10);
-        const z2 = calculateNormalizationConstant(10, 90, 210);
-        const z4 = simpsonIntegrate((u) => rawActivityG(u, 200, (1 / 80) - (1 / 120)), 0, 200, 4000);
+        const refUtc = Date.parse('2026-12-09T15:15:00.000Z');
+        check(14, 'Invariante zona horaria', Math.abs(calculateSingleInjectionIOB({ ...makeInj(5, 0), injectionTimestamp: '2026-12-09T14:00:00.000Z' }, refUtc).iob - calculateSingleInjectionIOB({ ...makeInj(5, 0), injectionTimestamp: '2026-12-09T08:00:00.000-06:00' }, refUtc).iob) < 1e-12);
+        const symProf = { type: 'ultrarrapida', onsetMinutes: 10, peakMinutes: 125, diaMinutes: 240, curveVersion: 'sym-test' };
+        check(15, 'Sin singularidad P en mitad (125 min)', Math.abs(calculateSingleInjectionIOB(makeInj(8, 125, symProf), now).iob - 4.0) < 1e-10);
+        const z2 = calculateNormalizationConstant(10, 90, 240);
+        const z4 = simpsonIntegrate((u) => rawActivityG(u, 230, (1 / 80) - (1 / 150)), 0, 230, 4000);
         check(16, 'Error integración < 1e-9', Math.abs(z2 - z4) / z4 < 1e-9);
         const oapsProf = { type: 'ultrarrapida', onsetMinutes: 0, peakMinutes: 75, diaMinutes: 240, curveVersion: 'oaps-ref' };
         check(17, 'Coincide OpenAPS O=0', Math.abs(calculateIOBFraction(60, oapsProf) - openApsReferenceFraction(60, 75, 240)) < 1e-10);
@@ -398,12 +466,13 @@
         CURVE_VERSION, INSULIN_PROFILES, getInsulinProfile, validateInsulinProfile,
         calculateElapsedMinutes, calculateNormalizationConstant, calculateIOBFraction,
         calculateSingleInjectionIOB, calculateSingleInjectionActivity, calculateTotalIOB,
-        calculateTotalInsulinActivity, generateIOBCurve, generateActivityCurve, runIOBUnitTests
+        calculateTotalInsulinActivity, generateIOBCurve, generateActivityCurve,
+        evaluateCorrectionWithIOB, runIOBUnitTests
       };
     })();
   </script>
 
-  <!-- ====================== CONFIG + HELPERS + DEFINICIONES ====================== -->
+  <!-- ====================== MÓDULO 2: CONFIG + DEFINICIONES + STORE UNIFICADO ====================== -->
   <script type="text/jsx">
     const SUPABASE_URL  = '';
     const SUPABASE_ANON = '';
@@ -434,6 +503,43 @@
       }
     };
 
+    const CONTEXT_FACTOR_GROUPS = [
+      {
+        category: 'Ciclo menstrual',
+        icon: 'female',
+        items: ['Fase folicular', 'Ovulación', 'Fase lútea', 'Menstruación']
+      },
+      {
+        category: 'Actividad física',
+        icon: 'fitness_center',
+        items: ['Entrenamiento con pesas', 'Ejercicio aeróbico', 'Entrenamiento combinado', 'Actividad física no habitual']
+      },
+      {
+        category: 'Estado de salud',
+        icon: 'favorite',
+        items: ['Enfermedad', 'Estrés', 'Falta de sueño', 'Fatiga']
+      },
+      {
+        category: 'Alimentación',
+        icon: 'restaurant_menu',
+        items: ['Comida distinta a la habitual', 'Comida alta en grasas', 'Comida alta en proteínas', 'Comida fuera de casa']
+      }
+    ];
+
+    const CATEGORY_META = {
+      comida_insulina:     { label: 'Comida + Insulina',   cls: 'bg-light-primary/10 text-light-primary', icon: 'restaurant' },
+      solo_correccion:     { label: 'Solo corrección',     cls: 'bg-warning-container text-on-warning-container', icon: 'vaccines' },
+      comida_sin_insulina: { label: 'Comida sin insulina', cls: 'bg-light-secondary-container text-light-on-secondary-container', icon: 'no_meals' }
+    };
+
+    const inferCategory = (choGrams, administeredInsulin) => {
+      const cho = Number(choGrams) || 0;
+      const ins = Number(administeredInsulin) || 0;
+      if (cho <= 0 && ins > 0) return 'solo_correccion';
+      if (cho > 0 && ins <= 0) return 'comida_sin_insulina';
+      return 'comida_insulina';
+    };
+
     const cn = (...c) => c.filter(Boolean).join(' ');
     const fmt = (n, d = 1) => {
       const v = Number(n);
@@ -442,11 +548,22 @@
     };
     const pad = (n) => String(n).padStart(2, '0');
     const nowTime = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-    const toLocalDateInput = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    const toLocalDateTimeInput = (isoOrDate = new Date()) => {
+    const toLocalDateInput = (isoOrDate = new Date()) => {
       const d = new Date(isoOrDate);
       if (isNaN(d.getTime())) return '';
-      return `${toLocalDateInput(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    };
+    const toLocalTimeInput = (isoOrDate = new Date()) => {
+      const d = new Date(isoOrDate);
+      if (isNaN(d.getTime())) return '';
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const combineLocalDateAndTimeToIso = (dateStr, timeStr) => {
+      const [yy, mm, dd] = String(dateStr || '').split('-').map(Number);
+      const [hh, min] = String(timeStr || '').split(':').map(Number);
+      if (!yy || !mm || !dd || !Number.isFinite(hh) || !Number.isFinite(min)) return null;
+      const d = new Date(yy, mm - 1, dd, hh, min, 0, 0);
+      return isNaN(d.getTime()) ? null : d.toISOString();
     };
     const todayLabel = (iso) => {
       const d = new Date(iso), t = new Date();
@@ -471,7 +588,7 @@
 
     const findFranja = (franjas, hhmm) => {
       if (!franjas?.length) return null;
-      const [h, m] = hhmm.split(':').map(Number);
+      const [h, m] = String(hhmm || '12:00').split(':').map(Number);
       const mins = h * 60 + m;
       return franjas.find((f) => {
         const [hi, mi] = f.hora_inicio.split(':').map(Number);
@@ -493,10 +610,16 @@
       return diff > 30 ? 'falto' : 'sobo';
     };
 
+    /* ---------- Fuente Única de Datos Unificada (con migración no destructiva) ---------- */
     const DB = (() => {
       const LS = {
-        perfiles: 'dbtcoaching.perfiles', franjas: 'dbtcoaching.franjas',
-        bitacora: 'dbtcoaching.bitacora', injections: 'dbtcoaching.injections', session: 'dbtcoaching.session'
+        perfiles:      'dbtcoaching.perfiles',
+        franjas:       'dbtcoaching.franjas',
+        records:       'dbtcoaching.records',       // Fuente única unificada
+        legacyBitacora:'dbtcoaching.bitacora',
+        legacyInjs:    'dbtcoaching.injections',
+        notified4h:    'dbtcoaching.notified_4h',
+        session:       'dbtcoaching.session'
       };
       const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
       const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
@@ -510,9 +633,109 @@
       ];
 
       const demoSeed = (uid) => {
-        if (read(LS.franjas).some((f) => f.user_id === uid)) return;
-        write(LS.franjas, [...read(LS.franjas), ...FRANJAS_DEFAULT.map((f) => ({ id: crypto.randomUUID(), user_id: uid, ...f }))]);
-        write(LS.perfiles, [...read(LS.perfiles).filter((p) => p.user_id !== uid), { user_id: uid, unidad_cho:'intercambios', dia_horas:3.5, objetivo_glucosa:100 }]);
+        if (!read(LS.franjas).some((f) => f.user_id === uid)) {
+          write(LS.franjas, [...read(LS.franjas), ...FRANJAS_DEFAULT.map((f) => ({ id: crypto.randomUUID(), user_id: uid, ...f }))]);
+        }
+        if (!read(LS.perfiles).some((p) => p.user_id === uid)) {
+          write(LS.perfiles, [...read(LS.perfiles), { user_id: uid, unidad_cho:'intercambios', dia_horas:4.0, objetivo_glucosa:100, reminders_4h: true }]);
+        }
+      };
+
+      // Migración automática no destructiva de registros previos al modelo unificado
+      const migrateLegacyRecords = (uid) => {
+        const current = read(LS.records);
+        const legBit = read(LS.legacyBitacora).filter((b) => b.user_id === uid);
+        const legInj = read(LS.legacyInjs).filter((x) => x.user_id === uid);
+        if (legBit.length === 0 && legInj.length === 0) return current;
+
+        let merged = [...current];
+        const existingIds = new Set(merged.map((r) => r.id));
+
+        for (const b of legBit) {
+          if (existingIds.has(b.id)) continue;
+          const ts = b.fecha_hora || new Date().toISOString();
+          const ins = Number(b.insulina) || 0;
+          const cho = Number(b.cho_gramos) || 0;
+          merged.push({
+            id: b.id,
+            user_id: uid,
+            createdAt: b.createdAt || ts,
+            injectionTimestamp: ts,
+            category: inferCategory(cho, ins),
+            franja_id: b.franja_id || null,
+            franja_nombre: b.franja_nombre || '',
+            glucosa_inicial: b.glucosa_inicial ?? null,
+            objetivo_glucosa: 100,
+            cho_gramos: cho,
+            intercambios: Number(b.intercambios) || (cho / 15),
+            insulina_sugerida: ins,
+            insulina_administrada: ins,
+            insulinType: 'ultrarrapida',
+            onsetMinutes: 10,
+            peakMinutes: 90,
+            diaMinutes: 240,
+            curveVersion: window.IOBEngine.CURVE_VERSION,
+            factores: Array.isArray(b.etiquetas) ? b.etiquetas : [],
+            otroFactor: '',
+            notas: '',
+            historicalIOB: 0,
+            glucosa_final: b.glucosa_final ?? null,
+            fecha_medicion_4h: null,
+            notas_4h: '',
+            ajuste_insulina: b.ajuste_insulina ?? null,
+            ratio_real: b.ratio_real ?? null,
+            estado: b.estado || (ins > 0 && cho === 0 ? 'informativo' : 'pendiente'),
+            reminder_4h_at: new Date(Date.parse(ts) + 4 * 3600 * 1000).toISOString()
+          });
+          existingIds.add(b.id);
+        }
+
+        for (const inj of legInj) {
+          if (existingIds.has(inj.id)) continue;
+          // Evitar duplicar si ya se migró junto con una comida a la misma hora y dosis
+          const nearSame = merged.some((m) =>
+            m.user_id === uid &&
+            Math.abs(Number(m.insulina_administrada) - Number(inj.dose)) < 0.01 &&
+            Math.abs(Date.parse(m.injectionTimestamp) - Date.parse(inj.injectionTimestamp)) < 15000
+          );
+          if (nearSame) continue;
+          const ts = inj.injectionTimestamp || new Date().toISOString();
+          merged.push({
+            id: inj.id,
+            user_id: uid,
+            createdAt: inj.createdAt || ts,
+            injectionTimestamp: ts,
+            category: 'solo_correccion',
+            franja_id: null,
+            franja_nombre: '',
+            glucosa_inicial: null,
+            objetivo_glucosa: 100,
+            cho_gramos: 0,
+            intercambios: 0,
+            insulina_sugerida: Number(inj.dose) || 0,
+            insulina_administrada: Number(inj.dose) || 0,
+            insulinType: inj.insulinType || 'ultrarrapida',
+            onsetMinutes: inj.insulinType === 'rapida' ? 30 : 10,
+            peakMinutes: inj.insulinType === 'rapida' ? 150 : 90,
+            diaMinutes: inj.insulinType === 'rapida' ? 300 : 240,
+            curveVersion: window.IOBEngine.CURVE_VERSION,
+            factores: [],
+            otroFactor: '',
+            notas: '',
+            historicalIOB: 0,
+            glucosa_final: null,
+            fecha_medicion_4h: null,
+            notas_4h: '',
+            ajuste_insulina: null,
+            ratio_real: null,
+            estado: 'pendiente',
+            reminder_4h_at: new Date(Date.parse(ts) + 4 * 3600 * 1000).toISOString()
+          });
+          existingIds.add(inj.id);
+        }
+
+        write(LS.records, merged);
+        return merged;
       };
 
       return {
@@ -558,26 +781,27 @@
           if (error) throw error;
           return { user: data.user };
         },
-        async recoverPassword(email) {
-          if (DEMO_MODE) throw new Error('En modo demo no se envían correos. Configura Supabase para activar recuperación.');
-          const { error } = await sbClient.auth.resetPasswordForEmail(email);
-          if (error) throw error;
-        },
         async signOut() {
           if (DEMO_MODE) { localStorage.removeItem(LS.session); return; }
           await sbClient.auth.signOut();
         },
         async getPerfil(uid) {
-          if (DEMO_MODE) return read(LS.perfiles).find((x) => x.user_id === uid) || { user_id: uid, unidad_cho:'intercambios', dia_horas:3.5, objetivo_glucosa:100, nombre:'' };
+          if (DEMO_MODE) {
+            demoSeed(uid);
+            return read(LS.perfiles).find((x) => x.user_id === uid) || { user_id: uid, unidad_cho:'intercambios', dia_horas:4.0, objetivo_glucosa:100, reminders_4h: true, nombre:'' };
+          }
           const { data } = await sbClient.from('perfiles').select('*').eq('user_id', uid).maybeSingle();
-          return data || { user_id: uid, unidad_cho:'intercambios', dia_horas:3.5, objetivo_glucosa:100, nombre:'' };
+          return data || { user_id: uid, unidad_cho:'intercambios', dia_horas:4.0, objetivo_glucosa:100, reminders_4h: true, nombre:'' };
         },
         async savePerfil(uid, perfil) {
           if (DEMO_MODE) { write(LS.perfiles, [...read(LS.perfiles).filter((p) => p.user_id !== uid), { ...perfil, user_id: uid }]); return; }
           await sbClient.from('perfiles').upsert({ ...perfil, user_id: uid });
         },
         async getFranjas(uid) {
-          if (DEMO_MODE) return read(LS.franjas).filter((f) => f.user_id === uid).sort((a,b)=>a.posicion-b.posicion);
+          if (DEMO_MODE) {
+            demoSeed(uid);
+            return read(LS.franjas).filter((f) => f.user_id === uid).sort((a,b)=>a.posicion-b.posicion);
+          }
           const { data, error } = await sbClient.from('franjas').select('*').eq('user_id', uid).order('posicion');
           if (error) throw error;
           return data || [];
@@ -593,63 +817,98 @@
           const { data } = franja.id ? await sbClient.from('franjas').upsert(payload).select().single() : await sbClient.from('franjas').insert(payload).select().single();
           return data;
         },
-        async getBitacora(uid) {
-          if (DEMO_MODE) return read(LS.bitacora).filter((b)=>b.user_id===uid).sort((a,b)=>new Date(b.fecha_hora)-new Date(a.fecha_hora));
-          const { data, error } = await sbClient.from('bitacora').select('*').eq('user_id', uid).order('fecha_hora',{ascending:false});
-          if (error) throw error;
-          return data || [];
+        async getRecords(uid) {
+          const all = migrateLegacyRecords(uid);
+          return all
+            .filter((r) => r.user_id === uid)
+            .sort((a, b) => Date.parse(b.injectionTimestamp) - Date.parse(a.injectionTimestamp));
         },
-        async saveBitacora(uid, row) {
-          if (DEMO_MODE) {
-            const all = read(LS.bitacora);
-            if (!row.id) { row.id = crypto.randomUUID(); row.user_id = uid; all.unshift(row); }
-            else { const i = all.findIndex((b)=>b.id===row.id); if(i>=0) all[i] = { ...all[i], ...row, user_id: uid }; }
-            write(LS.bitacora, all); return row;
-          }
-          const payload = { ...row, user_id: uid };
-          const { data } = row.id ? await sbClient.from('bitacora').upsert(payload).select().single() : await sbClient.from('bitacora').insert(payload).select().single();
-          return data;
-        },
-        async deleteBitacora(uid, id) {
-          if (DEMO_MODE) { write(LS.bitacora, read(LS.bitacora).filter((b)=>b.id!==id)); return; }
-          await sbClient.from('bitacora').delete().eq('id', id);
-        },
-        async getInjections(uid) {
-          return read(LS.injections).filter((x) => x.user_id === uid).sort((a, b) => Date.parse(b.injectionTimestamp) - Date.parse(a.injectionTimestamp));
-        },
-        async saveInjection(uid, inj) {
-          const all = read(LS.injections);
-          const dup = all.find((x) => x.user_id === uid && x.id !== inj.id && x.insulinType === inj.insulinType && Math.abs(Number(x.dose) - Number(inj.dose)) < 1e-6 && Math.abs(Date.parse(x.injectionTimestamp) - Date.parse(inj.injectionTimestamp)) < 15000);
-          if (dup) throw new Error('Registro duplicado detectado (misma dosis, insulina y hora).');
-          if (!inj.id) {
-            const created = { ...inj, id: crypto.randomUUID(), user_id: uid };
+        async saveRecord(uid, rec) {
+          const all = read(LS.records);
+          const nowIso = new Date().toISOString();
+          const injTs = rec.injectionTimestamp || nowIso;
+          const reminderAt = new Date(Date.parse(injTs) + 4 * 3600 * 1000).toISOString();
+          const cat = inferCategory(rec.cho_gramos, rec.insulina_administrada);
+
+          if (!rec.id) {
+            // Prevención de duplicados exactos en menos de 10s
+            const dup = all.find((x) =>
+              x.user_id === uid &&
+              x.category === cat &&
+              Math.abs(Number(x.insulina_administrada) - Number(rec.insulina_administrada || 0)) < 1e-6 &&
+              Math.abs(Number(x.cho_gramos) - Number(rec.cho_gramos || 0)) < 1e-6 &&
+              Math.abs(Date.parse(x.injectionTimestamp) - Date.parse(injTs)) < 10000
+            );
+            if (dup) throw new Error('Este registro ya fue guardado hace unos segundos.');
+
+            const created = {
+              ...rec,
+              id: crypto.randomUUID(),
+              user_id: uid,
+              createdAt: nowIso,
+              injectionTimestamp: injTs,
+              category: cat,
+              reminder_4h_at: reminderAt
+            };
             all.unshift(created);
-            write(LS.injections, all);
+            write(LS.records, all);
             return created;
+          } else {
+            const idx = all.findIndex((x) => x.id === rec.id);
+            const prev = idx >= 0 ? all[idx] : {};
+            const timeChanged = prev.injectionTimestamp !== injTs;
+            const updated = {
+              ...prev,
+              ...rec,
+              user_id: uid,
+              createdAt: prev.createdAt || nowIso,
+              injectionTimestamp: injTs,
+              category: cat,
+              reminder_4h_at: reminderAt
+            };
+            if (idx >= 0) all[idx] = updated;
+            else all.unshift(updated);
+            write(LS.records, all);
+
+            // Si cambió la hora del registro, permitir reprogramar recordatorio
+            if (timeChanged) {
+              const notified = read(LS.notified4h).filter((id) => id !== rec.id);
+              write(LS.notified4h, notified);
+            }
+            return updated;
           }
-          const idx = all.findIndex((x) => x.id === inj.id);
-          const updated = { ...inj, user_id: uid };
-          if (idx >= 0) all[idx] = updated; else all.unshift(updated);
-          write(LS.injections, all);
-          return updated;
         },
-        async deleteInjection(uid, id) {
-          write(LS.injections, read(LS.injections).filter((x) => !(x.user_id === uid && x.id === id)));
+        async deleteRecord(uid, id) {
+          write(LS.records, read(LS.records).filter((r) => !(r.user_id === uid && r.id === id)));
+          write(LS.notified4h, read(LS.notified4h).filter((nid) => nid !== id));
+        },
+        getNotifiedIds() {
+          return new Set(read(LS.notified4h));
+        },
+        markNotified(id) {
+          const set = new Set(read(LS.notified4h));
+          set.add(id);
+          write(LS.notified4h, Array.from(set));
         }
       };
     })();
 
     window.__App = {
-      SUPABASE_URL, SUPABASE_ANON, DEFAULT_GEMINI_API_KEY, DEMO_MODE, DB, TERM_DEFINITIONS,
-      cn, fmt, clamp, nowTime, toLocalDateInput, toLocalDateTimeInput, todayLabel, timeLabel, formatDurationMin, pad,
-      gPerU, factorSubida1g, findFranja, preBolusMin, estadoAuditoria
+      SUPABASE_URL, SUPABASE_ANON, DEFAULT_GEMINI_API_KEY, DEMO_MODE, DB,
+      TERM_DEFINITIONS, CONTEXT_FACTOR_GROUPS, CATEGORY_META, inferCategory,
+      cn, fmt, clamp, nowTime, toLocalDateInput, toLocalTimeInput, combineLocalDateAndTimeToIso,
+      todayLabel, timeLabel, formatDurationMin, pad, gPerU, factorSubida1g, findFranja, preBolusMin, estadoAuditoria
     };
   </script>
 
-  <!-- ====================== COMPONENTES UI + DEFINICIONES + IA FOTO ====================== -->
+  <!-- ====================== MÓDULO 3: COMPONENTES UI REUTILIZABLES Y MODALES ====================== -->
   <script type="text/jsx">
     const { useState, useEffect, useRef } = React;
-    const { cn, fmt, TERM_DEFINITIONS, DEFAULT_GEMINI_API_KEY } = window.__App;
+    const {
+      cn, fmt, TERM_DEFINITIONS, CONTEXT_FACTOR_GROUPS, DEFAULT_GEMINI_API_KEY,
+      toLocalDateInput, toLocalTimeInput, combineLocalDateAndTimeToIso, estadoAuditoria
+    } = window.__App;
+    const { INSULIN_PROFILES, getInsulinProfile } = window.IOBEngine;
 
     const Icon = ({ name, className = '', fill = false, style }) => (
       <span className={`material-symbols-outlined ${className}`} style={{ ...(fill ? { fontVariationSettings: "'FILL' 1" } : {}), ...style }} aria-hidden="true">{name}</span>
@@ -690,6 +949,349 @@
       );
     };
 
+    /* ---------- Etiquetas visuales de factores contextuales ---------- */
+    const FactorBadges = ({ factores = [], otroFactor = '' }) => {
+      const list = [...(factores || [])];
+      if (otroFactor && otroFactor.trim()) list.push(`Otro: ${otroFactor.trim()}`);
+      if (list.length === 0) return null;
+      return (
+        <div className="flex flex-wrap gap-1">
+          {list.map((f, idx) => (
+            <span key={idx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-light-primary/8 border border-light-primary/20 text-light-primary font-label text-label-sm">
+              <Icon name="label" className="text-[12px]" />
+              <span>{f}</span>
+            </span>
+          ))}
+        </div>
+      );
+    };
+
+    /* ---------- Selector desplegable "Factores a considerar" + "Notas adicionales" ---------- */
+    const ContextualFactorsSelector = ({ factores = [], otroFactor = '', notas = '', onChangeFactores, onChangeOtroFactor, onChangeNotas, defaultOpen = false }) => {
+      const [open, setOpen] = useState(defaultOpen || factores.length > 0 || Boolean(otroFactor));
+
+      const toggleFactor = (item) => {
+        const exists = factores.includes(item);
+        const next = exists ? factores.filter((x) => x !== item) : [...factores, item];
+        onChangeFactores(next);
+      };
+
+      const totalCount = factores.length + (otroFactor && otroFactor.trim() ? 1 : 0);
+
+      return (
+        <div className="flex flex-col gap-gutter-sm">
+          <div className="rounded-md border border-light-outline-variant bg-light-surface-container-low overflow-hidden">
+            <button type="button" onClick={() => setOpen(!open)}
+              className="w-full px-gutter-md py-gutter-sm flex items-center justify-between text-left hover:bg-light-surface-container">
+              <div className="flex items-center gap-gutter-xs">
+                <Icon name="tune" className="text-light-primary text-title-md" />
+                <span className="font-label text-label-md text-light-on-surface">Factores a considerar</span>
+                {totalCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-light-primary text-white font-mono text-label-sm">{totalCount}</span>
+                )}
+              </div>
+              <Icon name={open ? 'expand_less' : 'expand_more'} className="text-light-on-surface-variant" />
+            </button>
+
+            {open && (
+              <div className="px-gutter-md pb-gutter-md pt-gutter-xs border-t border-light-outline-variant/60 flex flex-col gap-gutter-md bg-white">
+                <p className="font-label text-label-sm text-light-on-surface-variant">
+                  Informativo: ayuda a identificar patrones en tu bitácora sin modificar los cálculos de insulina ni IOB.
+                </p>
+
+                {CONTEXT_FACTOR_GROUPS.map((grp) => (
+                  <div key={grp.category} className="flex flex-col gap-gutter-xs">
+                    <span className="font-label text-label-sm text-light-primary flex items-center gap-1 uppercase tracking-wide">
+                      <Icon name={grp.icon} className="text-label-md" /> {grp.category}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {grp.items.map((item) => {
+                        const active = factores.includes(item);
+                        return (
+                          <button key={item} type="button" onClick={() => toggleFactor(item)}
+                            className={cn('no-tap px-2.5 py-1 rounded-full font-label text-label-sm border transition-colors',
+                              active ? 'bg-light-primary text-white border-light-primary' : 'bg-light-surface-container-low text-light-on-surface-variant border-light-outline-variant hover:border-light-primary/40')}>
+                            {active ? `✓ ${item}` : item}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-label text-label-sm text-light-primary uppercase tracking-wide">Otros factores</span>
+                  <input type="text" value={otroFactor} onChange={(e) => onChangeOtroFactor(e.target.value)}
+                    placeholder="Descripción personalizada (opcional)"
+                    className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-xs font-body text-body-md focus:border-light-primary focus:outline-none" />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {!open && totalCount > 0 && <FactorBadges factores={factores} otroFactor={otroFactor} />}
+
+          <label className="flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-md text-light-on-surface-variant">Notas adicionales (opcional)</span>
+            <textarea rows="2" value={notas} onChange={(e) => onChangeNotas(e.target.value)}
+              placeholder="Ej. Sensación física, comida lenta, caminata posterior..."
+              className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-body text-body-md focus:border-light-primary focus:outline-none" />
+          </label>
+        </div>
+      );
+    };
+
+    /* ---------- Modal Unificado de Edición (usado por el lápiz en IOB y en Bitácora) ---------- */
+    const RecordEditModal = ({ record, franjas, onClose, onSave }) => {
+      if (!record) return null;
+
+      const [dose, setDose] = useState(String(record.insulina_administrada ?? 0));
+      const [insulinType, setInsulinType] = useState(record.insulinType || 'ultrarrapida');
+      const [choGrams, setChoGrams] = useState(String(record.cho_gramos ?? 0));
+      const [glucosaIni, setGlucosaIni] = useState(record.glucosa_inicial != null ? String(record.glucosa_inicial) : '');
+      const [dateStr, setDateStr] = useState(() => toLocalDateInput(record.injectionTimestamp));
+      const [timeStr, setTimeStr] = useState(() => toLocalTimeInput(record.injectionTimestamp));
+      const [factores, setFactores] = useState(() => Array.isArray(record.factores) ? record.factores : []);
+      const [otroFactor, setOtroFactor] = useState(record.otroFactor || '');
+      const [notas, setNotas] = useState(record.notas || '');
+      const [error, setError] = useState('');
+      const [saving, setSaving] = useState(false);
+
+      const handleSave = async (e) => {
+        e.preventDefault();
+        setError('');
+        const dNum = parseFloat(dose);
+        const cNum = parseFloat(choGrams) || 0;
+        if (!Number.isFinite(dNum) || dNum < 0 || dNum > 200) {
+          setError('Cantidad de insulina inválida (0 – 200 U).');
+          return;
+        }
+        if (dNum === 0 && cNum === 0) {
+          setError('El registro debe tener al menos carbohidratos (> 0 g) o insulina administrada (> 0 U).');
+          return;
+        }
+        const newIso = combineLocalDateAndTimeToIso(dateStr, timeStr);
+        if (!newIso) {
+          setError('Fecha u hora de administración inválida.');
+          return;
+        }
+        if (Date.parse(newIso) > Date.now() + 60000) {
+          setError('La fecha y hora de administración no puede estar en el futuro.');
+          return;
+        }
+
+        const prof = getInsulinProfile(insulinType);
+        const franja = window.__App.findFranja(franjas, timeStr);
+        const gIni = glucosaIni !== '' ? parseFloat(glucosaIni) : null;
+
+        // Recalcular auditoría 4h si ya tenía glucosa final
+        let ajuste = record.ajuste_insulina;
+        let ratioReal = record.ratio_real;
+        let estado = record.estado;
+        const intercambios = cNum / 15;
+        if (record.glucosa_final != null && gIni != null) {
+          const isf = Number(franja?.isf ?? 15);
+          ajuste = Number(((record.glucosa_final - gIni) / isf).toFixed(2));
+          ratioReal = intercambios > 0 ? Number(((dNum + ajuste) / intercambios).toFixed(2)) : null;
+          estado = estadoAuditoria(gIni, record.glucosa_final);
+        }
+
+        setSaving(true);
+        try {
+          await onSave({
+            ...record,
+            injectionTimestamp: newIso,
+            franja_id: franja?.id || record.franja_id || null,
+            franja_nombre: franja?.nombre || record.franja_nombre || '',
+            glucosa_inicial: gIni,
+            cho_gramos: Math.max(0, cNum),
+            intercambios: Number(intercambios.toFixed(2)),
+            insulina_administrada: Number(dNum.toFixed(2)),
+            insulinType: prof.type,
+            onsetMinutes: prof.onsetMinutes,
+            peakMinutes: prof.peakMinutes,
+            diaMinutes: prof.diaMinutes,
+            curveVersion: prof.curveVersion,
+            factores,
+            otroFactor: otroFactor.trim(),
+            notas: notas.trim(),
+            ajuste_insulina: ajuste,
+            ratio_real: ratioReal,
+            estado
+          });
+          onClose();
+        } catch (err) {
+          setError(err.message || 'No se pudieron guardar los cambios.');
+        } finally {
+          setSaving(false);
+        }
+      };
+
+      return (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-gutter-md overflow-y-auto" onClick={onClose}>
+          <form onSubmit={handleSave} className="w-full max-w-md bg-light-surface-container-lowest rounded-lg border border-light-outline-variant p-gutter-xl flex flex-col gap-gutter-md fade-up my-auto max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-headline text-title-lg text-light-primary">Editar registro</h3>
+                <p className="font-label text-label-sm text-light-on-surface-variant">Sincroniza IOB, gráficas, bitácora y recordatorio 4h</p>
+              </div>
+              <button type="button" onClick={onClose} aria-label="Cerrar" className="p-gutter-xs rounded-full no-tap"><Icon name="close" /></button>
+            </div>
+
+            <div className="flex flex-col gap-gutter-xs">
+              <span className="font-label text-label-md text-light-on-surface-variant">Tipo de insulina</span>
+              <div className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded-md bg-light-surface-container">
+                {Object.values(INSULIN_PROFILES).map((p) => (
+                  <button key={p.type} type="button" onClick={() => setInsulinType(p.type)}
+                    className={cn('py-gutter-sm rounded-sm font-label text-label-md no-tap', insulinType === p.type ? 'bg-light-primary text-white' : 'text-light-on-surface-variant')}>
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-gutter-md">
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-light-on-surface-variant">Insulina administrada (U)</span>
+                <input type="number" step="0.5" min="0" max="200" required value={dose} onChange={(e) => setDose(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
+              </label>
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-light-on-surface-variant">Carbohidratos (g)</span>
+                <input type="number" step="1" min="0" value={choGrams} onChange={(e) => setChoGrams(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
+              </label>
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-light-on-surface-variant">Fecha administración</span>
+                <input type="date" required value={dateStr} onChange={(e) => setDateStr(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-sm py-gutter-sm font-mono text-label-md" />
+              </label>
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-light-on-surface-variant">Hora administración</span>
+                <input type="time" required value={timeStr} onChange={(e) => setTimeStr(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
+              </label>
+            </div>
+
+            <label className="flex flex-col gap-gutter-xs">
+              <span className="font-label text-label-md text-light-on-surface-variant">Glucosa inicial (mg/dL, opcional)</span>
+              <input type="number" inputMode="numeric" value={glucosaIni} onChange={(e) => setGlucosaIni(e.target.value)} placeholder="Ej. 142"
+                className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
+            </label>
+
+            <ContextualFactorsSelector
+              factores={factores}
+              otroFactor={otroFactor}
+              notas={notas}
+              onChangeFactores={setFactores}
+              onChangeOtroFactor={setOtroFactor}
+              onChangeNotas={setNotas}
+              defaultOpen={factores.length > 0 || Boolean(otroFactor)}
+            />
+
+            {error && <div className="rounded-md bg-light-error-container/70 text-light-on-error-container font-label text-label-md px-gutter-md py-gutter-sm">{error}</div>}
+
+            <div className="grid grid-cols-2 gap-gutter-sm pt-gutter-xs">
+              <button type="button" onClick={onClose} className="py-gutter-md rounded-md bg-light-surface-container text-light-on-surface-variant font-label text-label-lg">Cancelar</button>
+              <button type="submit" disabled={saving} className="py-gutter-md rounded-md bg-light-primary text-white font-label text-label-lg">
+                {saving ? 'Guardando…' : 'Guardar cambios'}
+              </button>
+            </div>
+          </form>
+        </div>
+      );
+    };
+
+    /* ---------- Modal de Registro de Glucemia a las 4 Horas (vinculado al registro original) ---------- */
+    const Check4hModal = ({ record, franjas, onClose, onSave }) => {
+      if (!record) return null;
+
+      const [glucosa4h, setGlucosa4h] = useState(record.glucosa_final != null ? String(record.glucosa_final) : '');
+      const [dateStr, setDateStr] = useState(() => toLocalDateInput(record.fecha_medicion_4h || new Date()));
+      const [timeStr, setTimeStr] = useState(() => toLocalTimeInput(record.fecha_medicion_4h || new Date()));
+      const [notas4h, setNotas4h] = useState(record.notas_4h || '');
+      const [error, setError] = useState('');
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        setError('');
+        const gFinal = parseFloat(glucosa4h);
+        if (!Number.isFinite(gFinal) || gFinal < 20 || gFinal > 800) {
+          setError('Ingresa un valor de glucemia válido en mg/dL.');
+          return;
+        }
+        const measIso = combineLocalDateAndTimeToIso(dateStr, timeStr) || new Date().toISOString();
+        const franja = franjas.find((f) => f.id === record.franja_id) || {};
+        const isf = Number(franja.isf ?? 15);
+        const gIni = Number(record.glucosa_inicial);
+        const hasIni = Number.isFinite(gIni) && gIni > 0;
+        const ajuste = hasIni ? Number(((gFinal - gIni) / isf).toFixed(2)) : null;
+        const insAdm = Number(record.insulina_administrada) || 0;
+        const ratioRealU = hasIni && record.intercambios > 0 ? Number(((insAdm + ajuste) / record.intercambios).toFixed(2)) : null;
+        const estado = hasIni ? estadoAuditoria(gIni, gFinal) : 'en_rango';
+
+        await onSave({
+          ...record,
+          glucosa_final: gFinal,
+          fecha_medicion_4h: measIso,
+          notas_4h: notas4h.trim(),
+          ajuste_insulina: ajuste,
+          ratio_real: ratioRealU,
+          estado
+        });
+        onClose();
+      };
+
+      return (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-gutter-md overflow-y-auto" onClick={onClose}>
+          <form onSubmit={handleSubmit} className="w-full max-w-md bg-light-surface-container-lowest rounded-lg border border-light-outline-variant p-gutter-xl flex flex-col gap-gutter-md fade-up my-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-headline text-title-lg text-light-primary">Seguimiento de glucemia (4 h)</h3>
+                <p className="font-label text-label-sm text-light-on-surface-variant">
+                  Vinculado a: {record.franja_nombre || 'Registro'} · {window.__App.timeLabel(record.injectionTimestamp)} ({fmt(record.cho_gramos, 0)}g CHO · {fmt(record.insulina_administrada, 1)} U)
+                </p>
+              </div>
+              <button type="button" onClick={onClose} aria-label="Cerrar" className="p-gutter-xs rounded-full no-tap"><Icon name="close" /></button>
+            </div>
+
+            <label className="flex flex-col gap-gutter-xs">
+              <span className="font-label text-label-md text-light-on-surface-variant">Glucemia actual (mg/dL)</span>
+              <input type="number" inputMode="numeric" required value={glucosa4h} onChange={(e) => setGlucosa4h(e.target.value)} placeholder="Ej. 115"
+                className="w-full rounded-md border border-light-primary bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
+            </label>
+
+            <div className="grid grid-cols-2 gap-gutter-md">
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-light-on-surface-variant">Fecha medición</span>
+                <input type="date" required value={dateStr} onChange={(e) => setDateStr(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-sm py-gutter-sm font-mono text-label-md" />
+              </label>
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-light-on-surface-variant">Hora medición</span>
+                <input type="time" required value={timeStr} onChange={(e) => setTimeStr(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
+              </label>
+            </div>
+
+            <label className="flex flex-col gap-gutter-xs">
+              <span className="font-label text-label-md text-light-on-surface-variant">Notas de seguimiento (opcional)</span>
+              <textarea rows="2" value={notas4h} onChange={(e) => setNotas4h(e.target.value)} placeholder="Ej. Me sentí estable, sin síntomas..."
+                className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-body text-body-md" />
+            </label>
+
+            {error && <div className="rounded-md bg-light-error-container/70 text-light-on-error-container font-label text-label-md px-gutter-md py-gutter-sm">{error}</div>}
+
+            <div className="grid grid-cols-2 gap-gutter-sm">
+              <button type="button" onClick={onClose} className="py-gutter-md rounded-md bg-light-surface-container text-light-on-surface-variant font-label text-label-lg">Cancelar</button>
+              <button type="submit" className="py-gutter-md rounded-md bg-light-secondary text-white font-label text-label-lg">Guardar medición</button>
+            </div>
+          </form>
+        </div>
+      );
+    };
+
+    /* ---------- Navegación Inferior y Banner ---------- */
     const NAV_ITEMS = [
       { id: 'calculadora', label: 'Calculadora', icon: 'calculate' },
       { id: 'iob',         label: 'IOB',         icon: 'vaccines' },
@@ -771,6 +1373,7 @@
       );
     };
 
+    /* ---------- Estimador IA por Foto (modelos gemini-3.5-flash-lite y gemini-4-neon) ---------- */
     const FoodPhotoModal = ({ open, onClose, onApplyCho }) => {
       const [apiKey, setApiKey] = useState(() => localStorage.getItem('dbtcoaching.gemini_key') || DEFAULT_GEMINI_API_KEY || '');
       const [showKeyConfig, setShowKeyConfig] = useState(() => !(localStorage.getItem('dbtcoaching.gemini_key') || DEFAULT_GEMINI_API_KEY));
@@ -809,6 +1412,18 @@
         reader.readAsDataURL(file);
       };
 
+      const callGeminiModel = (modelName, key, prompt, b64) => {
+        const path = modelName.startsWith('models/') ? modelName : `models/${modelName}`;
+        return fetch(`https://generativelanguage.googleapis.com/v1beta/${path}:generateContent?key=${encodeURIComponent(key)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: b64 } }] }],
+            generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+          })
+        });
+      };
+
       const analyzeFood = async () => {
         setError('');
         if (!base64Data) { setError('Adjunta o toma una foto primero.'); return; }
@@ -817,14 +1432,30 @@
         setLoading(true);
         try {
           const prompt = `Analiza esta foto de comida para Diabetes Tipo 1 y estima carbohidratos (CHO) y macros. ${note ? `Detalle: "${note}".` : ''} Responde SOLO JSON válido: {"alimentos":["item"],"cho_gramos":0,"proteinas_gramos":0,"grasas_gramos":0,"calorias":0,"nota_glucemica":""}`;
-          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: base64Data } }] }],
-              generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
-            })
-          });
-          if (!resp.ok) throw new Error(`Error HTTP ${resp.status} al conectar con Gemini IA.`);
+          const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-4-neon'];
+          let resp = null;
+          for (const m of modelsToTry) {
+            resp = await callGeminiModel(m, key, prompt, base64Data);
+            if (resp.ok) break;
+            if (resp.status !== 404 && resp.status !== 400) break;
+          }
+          // Descubrimiento automático de respaldo si el proyecto tiene otro alias activo
+          if (resp && !resp.ok && resp.status === 404) {
+            const listResp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+            if (listResp.ok) {
+              const listData = await listResp.json();
+              const candidate = (listData.models || []).find((m) =>
+                Array.isArray(m.supportedGenerationMethods) &&
+                m.supportedGenerationMethods.includes('generateContent') &&
+                /3\.5-flash-lite|4-neon|flash|neon/i.test(m.name)
+              );
+              if (candidate) resp = await callGeminiModel(candidate.name, key, prompt, base64Data);
+            }
+          }
+          if (!resp || !resp.ok) {
+            const errJson = resp ? await resp.json().catch(() => ({})) : {};
+            throw new Error(errJson?.error?.message || `Error HTTP ${resp?.status || 'de red'} al conectar con Gemini IA.`);
+          }
           const data = await resp.json();
           const parsed = JSON.parse((data?.candidates?.[0]?.content?.parts?.[0]?.text || '').replace(/```json|```/g, '').trim());
           setResult({
@@ -865,7 +1496,7 @@
             <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Detalle opcional (ej. 1 taza arroz y pollo)" className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-body text-body-md" />
             <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant/60 p-gutter-sm">
               <button type="button" onClick={() => setShowKeyConfig(!showKeyConfig)} className="w-full flex items-center justify-between font-label text-label-sm text-light-on-surface-variant no-tap">
-                <span>{apiKey ? 'Llave Gemini IA configurada' : 'Configurar llave gratuita Gemini IA'}</span>
+                <span>{apiKey ? 'Llave Gemini IA configurada (3.5-flash-lite / 4-neon)' : 'Configurar llave gratuita Gemini IA'}</span>
                 <Icon name={showKeyConfig ? 'expand_less' : 'expand_more'} />
               </button>
               {showKeyConfig && (
@@ -886,6 +1517,7 @@
                   <div><p className="font-label text-label-sm">Energía</p><p className="font-mono text-mono-md">{result.calorias}kcal</p></div>
                 </div>
                 <ul className="font-body text-label-md list-disc pl-5">{result.alimentos.map((x, idx) => <li key={idx}>{x}</li>)}</ul>
+                {result.nota_glucemica && <p className="font-label text-label-sm text-light-on-surface-variant">💡 {result.nota_glucemica}</p>}
                 <button type="button" onClick={() => { onApplyCho(result.cho_gramos); onClose(); }} className="w-full py-gutter-md rounded-md bg-light-secondary text-light-on-secondary font-label text-label-lg">
                   Usar {result.cho_gramos} g CHO en Calculadora
                 </button>
@@ -897,13 +1529,20 @@
     };
 
     window.Icon = Icon; window.TermButton = TermButton; window.TermModal = TermModal;
+    window.FactorBadges = FactorBadges; window.ContextualFactorsSelector = ContextualFactorsSelector;
+    window.RecordEditModal = RecordEditModal; window.Check4hModal = Check4hModal;
     window.BottomNav = BottomNav; window.InstallBanner = InstallBanner; window.FoodPhotoModal = FoodPhotoModal;
   </script>
 
-  <!-- ====================== LOGIN SCREEN ====================== -->
+  <!-- ====================== MÓDULO 4: LOGIN Y CALCULADORA UNIFICADA ====================== -->
   <script type="text/jsx">
-    const { useState } = React;
-    const { cn, DB } = window.__App;
+    const { useState, useMemo } = React;
+    const {
+      cn, fmt, gPerU, factorSubida1g, findFranja, preBolusMin,
+      toLocalDateInput, toLocalTimeInput, combineLocalDateAndTimeToIso,
+      CATEGORY_META, inferCategory
+    } = window.__App;
+    const { getInsulinProfile, calculateTotalIOB, evaluateCorrectionWithIOB } = window.IOBEngine;
 
     const LoginScreen = ({ onAuthed }) => {
       const [mode, setMode] = useState('login');
@@ -920,8 +1559,8 @@
         if (password.length < 6) { setError('La contraseña debe tener al menos 6 caracteres.'); return; }
         setLoading(true);
         try {
-          if (mode === 'register') await DB.signUp({ email, password, nombre });
-          else await DB.signIn({ email, password });
+          if (mode === 'register') await window.__App.DB.signUp({ email, password, nombre });
+          else await window.__App.DB.signIn({ email, password });
           onAuthed();
         } catch (err) { setError(err.message || 'Error al iniciar sesión.'); }
         finally { setLoading(false); }
@@ -963,27 +1602,34 @@
         </div>
       );
     };
-    window.LoginScreen = LoginScreen;
-  </script>
 
-  <!-- ====================== PANTALLA CALCULADORA (SOLO MOMENTO PRESENTE) ====================== -->
-  <script type="text/jsx">
-    const { useState, useMemo } = React;
-    const { cn, fmt, nowTime, gPerU, factorSubida1g, findFranja, preBolusMin } = window.__App;
-    const { getInsulinProfile } = window.IOBEngine;
-
-    const Calculadora = ({ perfil, franjas, iobState, nowMs, onSaveLog, onSaveInjection, onChangeUnidad, onGoToIob, onGoToPastMeal }) => {
+    const Calculadora = ({ perfil, franjas, records, iobState, onSaveRecord, onChangeUnidad, onGoToIob }) => {
       const [tab, setTab] = useState('comida');
       const [unidad, setUnidad] = useState(perfil?.unidad_cho || 'intercambios');
+
+      // Fecha y hora editable (por defecto actuales, pero editables para registrar eventos anteriores)
+      const [eventDate, setEventDate] = useState(() => toLocalDateInput(new Date()));
+      const [eventTime, setEventTime] = useState(() => toLocalTimeInput(new Date()));
+      const [userEditedTime, setUserEditedTime] = useState(false);
+
+      // Entradas de comida y glucemia (CHO = 0 indica registro sin comida)
       const [comida, setComida] = useState('');
-      const [glucosa, setGlucosa] = useState('142');
+      const [glucosa, setGlucosa] = useState('');
       const [objetivo, setObjetivo] = useState(String(perfil?.objetivo_glucosa ?? 100));
-      const [editIob, setEditIob] = useState(false);
-      const [iobManual, setIobManual] = useState('');
+
+      // Administración real confirmada (no confundir sugerida con administrada)
+      const [confirmAdministered, setConfirmAdministered] = useState(true);
+      const [insulinType, setInsulinType] = useState('ultrarrapida');
+      const [doseAdministeredInput, setDoseAdministeredInput] = useState('');
+      const [doseTouched, setDoseTouched] = useState(false);
+
+      // Factores contextuales y notas adicionales
+      const [factores, setFactores] = useState([]);
+      const [otroFactor, setOtroFactor] = useState('');
+      const [notas, setNotas] = useState('');
+
       const [showPhotoModal, setShowPhotoModal] = useState(false);
       const [saving, setSaving] = useState(false);
-      const [insulinType, setInsulinType] = useState('ultrarrapida');
-      const [doseOverride, setDoseOverride] = useState(null);
 
       // Rescate hipo
       const [hGlucosa, setHGlucosa] = useState('64');
@@ -991,23 +1637,34 @@
       const [hIob, setHIob] = useState(false);
       const [hWorkout, setHWorkout] = useState(false);
 
-      const currentHora = useMemo(() => {
-        const d = new Date(nowMs);
-        return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-      }, [nowMs]);
+      const effectiveTime = userEditedTime ? eventTime : toLocalTimeInput(new Date());
+      const effectiveDate = userEditedTime ? eventDate : toLocalDateInput(new Date());
+      const injectionIso = useMemo(
+        () => combineLocalDateAndTimeToIso(effectiveDate, effectiveTime) || new Date().toISOString(),
+        [effectiveDate, effectiveTime]
+      );
 
-      const franja = useMemo(() => findFranja(franjas, currentHora), [franjas, currentHora]);
+      const franja = useMemo(() => findFranja(franjas, effectiveTime), [franjas, effectiveTime]);
+
+      // IOB calculada específicamente en el timestamp del evento seleccionado (injectionTimestamp)
+      const iobAtEventState = useMemo(() => {
+        const refMs = Date.parse(injectionIso);
+        const priorInjections = (records || [])
+          .filter((r) => (Number(r.insulina_administrada) || 0) > 0 && Date.parse(r.injectionTimestamp) <= refMs)
+          .map((r) => ({ ...r, dose: r.insulina_administrada }));
+        return calculateTotalIOB(priorInjections, refMs);
+      }, [records, injectionIso]);
+
+      const iobAtEvent = Number.isFinite(iobAtEventState?.totalIOB) ? iobAtEventState.totalIOB : 0;
 
       const toggleUnidad = (m) => {
         if (m === unidad) return;
         const cur = parseFloat(comida) || 0;
         if (m === 'intercambios') setComida(cur > 0 ? (cur / 15).toFixed(1) : '');
         else setComida(cur > 0 ? String(Math.round(cur * 15)) : '');
-        setUnidad(m); onChangeUnidad(m);
+        setUnidad(m);
+        onChangeUnidad(m);
       };
-
-      const iobAuto = Number.isFinite(iobState?.totalIOB) ? iobState.totalIOB : 0;
-      const iob = editIob ? (parseFloat(iobManual) || 0) : iobAuto;
 
       const calc = useMemo(() => {
         const gPerUnit = gPerU(franja?.u_por_inter ?? 1);
@@ -1015,16 +1672,43 @@
         const gInput = parseFloat(comida) || 0;
         const gramos = unidad === 'intercambios' ? gInput * 15 : gInput;
         const intercambios = gInput > 0 ? (unidad === 'intercambios' ? gInput : gInput / 15) : 0;
-        const g = parseFloat(glucosa) || 100;
+        const hasGlucosa = glucosa !== '' && Number.isFinite(parseFloat(glucosa));
+        const g = hasGlucosa ? parseFloat(glucosa) : 100;
         const t = parseFloat(objetivo) || 100;
-        const insComida = gramos > 0 ? gramos / gPerUnit : 0;
-        const insCorreccion = Math.max(0, (g - t) / isf);
-        const sugerido = Math.max(0, insComida + insCorreccion - iob);
-        return { gPerUnit, isf, gramos, intercambios, insComida, insCorreccion, sugerido, preB: preBolusMin(g) };
-      }, [franja, comida, unidad, glucosa, objetivo, iob]);
 
-      const appliedDose = doseOverride !== null ? Math.max(0, parseFloat(doseOverride) || 0) : Number(calc.sugerido.toFixed(1));
-      const highDoseAlert = (unidad === 'intercambios' && (parseFloat(comida) || 0) > 10) || appliedDose > 25;
+        const insComida = gramos > 0 ? gramos / gPerUnit : 0;
+        const correctionEval = evaluateCorrectionWithIOB({
+          currentBg: hasGlucosa ? g : t,
+          targetBg: t,
+          isf,
+          totalIOB: iobAtEvent,
+          autoDiscountEnabled: false
+        });
+        const insCorreccion = correctionEval.theoreticalCorrection;
+        const sugeridoTeorico = Math.max(0, insComida + insCorreccion);
+
+        return {
+          gPerUnit, isf, gramos, intercambios, hasGlucosa, g, t,
+          insComida, insCorreccion, sugeridoTeorico,
+          correctionEval,
+          preB: hasGlucosa ? preBolusMin(g) : 15
+        };
+      }, [franja, comida, unidad, glucosa, objetivo, iobAtEvent]);
+
+      // Dosis confirmada como realmente administrada
+      const confirmedUnits = useMemo(() => {
+        if (!confirmAdministered) return 0;
+        if (doseTouched) {
+          const parsed = parseFloat(doseAdministeredInput);
+          return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+        }
+        return Number(calc.sugeridoTeorico.toFixed(1));
+      }, [confirmAdministered, doseTouched, doseAdministeredInput, calc.sugeridoTeorico]);
+
+      const currentCategory = useMemo(() => inferCategory(calc.gramos, confirmedUnits), [calc.gramos, confirmedUnits]);
+      const catMeta = CATEGORY_META[currentCategory];
+
+      const highDoseAlert = (unidad === 'intercambios' && (parseFloat(comida) || 0) > 10) || confirmedUnits > 25;
 
       const calcHipo = useMemo(() => {
         const gPU = gPerU(franja?.u_por_inter ?? 1);
@@ -1035,171 +1719,261 @@
         return { f1g, gramos: Math.round(gramos) };
       }, [franja, hGlucosa, hObjetivo, hIob, hWorkout]);
 
-      const registrarDosisAhora = async () => {
-        if (calc.gramos <= 0 && appliedDose <= 0) return;
+      const handleSave = async () => {
+        if (calc.gramos <= 0 && confirmedUnits <= 0) {
+          if (window.__showAppToast) window.__showAppToast('Ingresa comida (> 0) o confirma insulina administrada (> 0 U).', 'error');
+          return;
+        }
+        if (Date.parse(injectionIso) > Date.now() + 60000) {
+          if (window.__showAppToast) window.__showAppToast('La fecha y hora no puede estar en el futuro.', 'error');
+          return;
+        }
+
         setSaving(true);
         try {
-          const nowIso = new Date().toISOString();
+          const prof = getInsulinProfile(insulinType);
+          const gIni = calc.hasGlucosa ? calc.g : null;
+          const saved = await onSaveRecord({
+            injectionTimestamp: injectionIso,
+            franja_id: franja?.id || null,
+            franja_nombre: franja?.nombre || '',
+            glucosa_inicial: gIni,
+            objetivo_glucosa: calc.t,
+            cho_gramos: Math.round(calc.gramos * 10) / 10,
+            intercambios: Number(calc.intercambios.toFixed(2)),
+            unidad_cho: unidad,
+            insulina_sugerida: Number(calc.sugeridoTeorico.toFixed(2)),
+            insulina_administrada: Number(confirmedUnits.toFixed(2)),
+            insulinType: prof.type,
+            onsetMinutes: prof.onsetMinutes,
+            peakMinutes: prof.peakMinutes,
+            diaMinutes: prof.diaMinutes,
+            curveVersion: prof.curveVersion,
+            factores,
+            otroFactor: otroFactor.trim(),
+            notas: notas.trim(),
+            historicalIOB: Number(iobAtEvent.toFixed(2)),
+            glucosa_final: null,
+            fecha_medicion_4h: null,
+            notas_4h: '',
+            estado: 'pendiente'
+          });
 
-          // 1. Guardar comida en Bitácora (si hubo CHO)
-          if (calc.gramos > 0) {
-            await onSaveLog({
-              fecha_hora: nowIso, franja_id: franja?.id || null, franja_nombre: franja?.nombre || '',
-              glucosa_inicial: parseFloat(glucosa) || 0, cho_gramos: calc.gramos,
-              intercambios: Number(calc.intercambios.toFixed(2)), insulina: Number(appliedDose.toFixed(2)),
-              etiquetas: [], es_limpio: true, glucosa_final: null, estado: 'pendiente',
-              fecha_check_4h: new Date(Date.now() + 3.5 * 3600 * 1000).toISOString()
-            }, { silent: true });
-          }
+          // Limpiar formulario tras guardar
+          setComida('');
+          setGlucosa('');
+          setDoseAdministeredInput('');
+          setDoseTouched(false);
+          setFactores([]);
+          setOtroFactor('');
+          setNotas('');
+          setUserEditedTime(false);
+          setEventDate(toLocalDateInput(new Date()));
+          setEventTime(toLocalTimeInput(new Date()));
 
-          // 2. Activar IOB desde este instante con SOLO las unidades de insulina (excluyendo CHO)
-          if (appliedDose > 0 && onSaveInjection) {
-            const prof = getInsulinProfile(insulinType);
-            await onSaveInjection({
-              dose: Number(appliedDose.toFixed(2)),
-              injectionTimestamp: nowIso,
-              insulinType: prof.type,
-              onsetMinutes: prof.onsetMinutes,
-              peakMinutes: prof.peakMinutes,
-              diaMinutes: prof.diaMinutes,
-              curveVersion: prof.curveVersion
-            }, { silent: true });
-          }
-
-          const msg = calc.gramos > 0 && appliedDose > 0
-            ? `Guardado en Bitácora y ${fmt(appliedDose, 1)} U activadas en IOB ahora`
-            : appliedDose > 0 ? `${fmt(appliedDose, 1)} U activadas en IOB ahora` : 'Comida guardada en Bitácora';
-          setComida(''); setDoseOverride(null);
+          const labelCat = CATEGORY_META[saved.category]?.label || 'Registro';
+          const msg = confirmedUnits > 0
+            ? `${labelCat} guardado · ${fmt(confirmedUnits, 1)} U confirmadas en IOB`
+            : `${labelCat} guardado en Bitácora (0 U en IOB)`;
           if (window.__showAppToast) window.__showAppToast(msg, 'success');
         } catch (err) {
-          if (window.__showAppToast) window.__showAppToast(err.message || 'Error al registrar', 'error');
-        } finally { setSaving(false); }
+          if (window.__showAppToast) window.__showAppToast(err.message || 'Error al guardar registro', 'error');
+        } finally {
+          setSaving(false);
+        }
       };
 
-      const labelFranja = franja ? `${franja.nombre} (1:${fmt(gPerU(franja.u_por_inter),2)} g)` : 'Sin franja';
+      const labelFranja = franja ? `${franja.nombre} (1:${fmt(gPerU(franja.u_por_inter), 2)} g)` : 'Sin franja';
 
       return (
         <div className="px-page-margin pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-md">
           <div className="flex items-center justify-between gap-gutter-sm">
             <div>
               <h1 className="font-headline text-headline-md text-light-on-surface">Calculadora</h1>
-              <p className="font-label text-label-md text-light-on-surface-variant">Ahora ({currentHora}) · {labelFranja}</p>
+              <p className="font-label text-label-md text-light-on-surface-variant">Franja: {labelFranja}</p>
             </div>
-            <span className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-md">
-              <Icon name="school" className="text-label-lg" /> Educativo
+            <span className={cn('inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-full font-label text-label-sm', catMeta.cls)}>
+              <Icon name={catMeta.icon} className="text-label-md" /> {catMeta.label}
             </span>
           </div>
 
-          {/* Selector global de unidad */}
           <div className="flex items-center gap-gutter-sm p-gutter-xs rounded-full bg-light-surface-container border border-light-outline-variant/60">
             <button type="button" onClick={() => toggleUnidad('intercambios')} className={cn('flex-1 py-gutter-sm rounded-full font-label text-label-md', unidad === 'intercambios' ? 'bg-white text-light-primary border border-light-outline-variant/60' : 'text-light-on-surface-variant')}>Intercambios (15g)</button>
             <button type="button" onClick={() => toggleUnidad('gramos')} className={cn('flex-1 py-gutter-sm rounded-full font-label text-label-md', unidad === 'gramos' ? 'bg-white text-light-primary border border-light-outline-variant/60' : 'text-light-on-surface-variant')}>Gramos</button>
           </div>
 
           <div className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded-lg bg-light-surface-container border border-light-outline-variant/60">
-            <button type="button" onClick={() => setTab('comida')} className={cn('inline-flex items-center justify-center gap-gutter-sm py-gutter-md rounded-md font-label text-label-lg', tab==='comida' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant')}><Icon name="restaurant" /> Comida</button>
+            <button type="button" onClick={() => setTab('comida')} className={cn('inline-flex items-center justify-center gap-gutter-sm py-gutter-md rounded-md font-label text-label-lg', tab==='comida' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant')}><Icon name="restaurant" /> Registro / Bolo</button>
             <button type="button" onClick={() => setTab('hipo')} className={cn('inline-flex items-center justify-center gap-gutter-sm py-gutter-md rounded-md font-label text-label-lg', tab==='hipo' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant')}><Icon name="emergency" /> Rescate Hipo</button>
           </div>
 
           {tab === 'comida' && (
             <section className="flex flex-col gap-gutter-md fade-up">
+              {/* Bloque de Fecha, Hora Real y Datos */}
               <div className="rounded-lg bg-white border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
-                <div className="grid grid-cols-1 gap-gutter-md">
+                <div className="grid grid-cols-2 gap-gutter-md">
                   <label className="flex flex-col gap-gutter-xs">
-                    <span className="font-label text-label-md text-light-on-surface-variant">
-                      Comida ({unidad === 'intercambios' ? 'cantidad de intercambios de 15g' : 'gramos totales de CHO'})
-                    </span>
-                    <input type="number" inputMode="decimal" step={unidad === 'intercambios' ? '0.5' : '1'} value={comida} onChange={(e)=>{ setComida(e.target.value); setDoseOverride(null); }} placeholder={unidad === 'intercambios' ? 'Ej. 2' : 'Ej. 30'} className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md"/>
+                    <span className="font-label text-label-md text-light-on-surface-variant">Fecha real</span>
+                    <input type="date" value={effectiveDate} onChange={(e) => { setEventDate(e.target.value); setUserEditedTime(true); }}
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-sm py-gutter-sm font-mono text-label-md" />
+                  </label>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-label text-label-md text-light-on-surface-variant">Hora real</span>
+                      {userEditedTime && (
+                        <button type="button" onClick={() => { setUserEditedTime(false); setEventDate(toLocalDateInput(new Date())); setEventTime(toLocalTimeInput(new Date())); }}
+                          className="no-tap font-label text-label-sm text-light-primary underline">Ahora</button>
+                      )}
+                    </div>
+                    <input type="time" value={effectiveTime} onChange={(e) => { setEventTime(e.target.value); setUserEditedTime(true); }}
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
                   </label>
                 </div>
+
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-label text-label-md text-light-on-surface-variant">
+                    Comida ({unidad === 'intercambios' ? 'intercambios 15g · pon 0 si es solo corrección' : 'g CHO · pon 0 si es solo corrección'})
+                  </span>
+                  <input type="number" inputMode="decimal" step={unidad === 'intercambios' ? '0.5' : '1'} min="0" value={comida}
+                    onChange={(e) => { setComida(e.target.value); setDoseTouched(false); }}
+                    placeholder={unidad === 'intercambios' ? '0 (solo corrección) o Ej. 2' : '0 (solo corrección) o Ej. 30'}
+                    className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
+                </label>
 
                 {highDoseAlert && (
                   <div className="rounded-md bg-warning-container text-on-warning-container px-gutter-md py-gutter-sm font-label text-label-sm flex items-start gap-gutter-xs">
                     <Icon name="warning" className="text-title-md shrink-0" />
-                    <span>Estás en modo <strong>{unidad === 'intercambios' ? 'Intercambios (15g)' : 'Gramos'}</strong>. Verifica que no hayas escrito gramos en lugar de intercambios.</span>
+                    <span>Estás en modo <strong>{unidad === 'intercambios' ? 'Intercambios (15g)' : 'Gramos'}</strong>. Verifica la cantidad antes de confirmar.</span>
                   </div>
                 )}
 
                 <div className="grid grid-cols-2 gap-gutter-md">
                   <label className="flex flex-col gap-gutter-xs">
                     <span className="font-label text-label-md text-light-on-surface-variant">Glucosa actual (mg/dL)</span>
-                    <input type="number" inputMode="numeric" value={glucosa} onChange={(e)=>{ setGlucosa(e.target.value); setDoseOverride(null); }} className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md"/>
+                    <input type="number" inputMode="numeric" value={glucosa} onChange={(e) => { setGlucosa(e.target.value); setDoseTouched(false); }} placeholder="Opcional"
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
                   </label>
                   <label className="flex flex-col gap-gutter-xs">
                     <span className="font-label text-label-md text-light-on-surface-variant">Objetivo (mg/dL)</span>
-                    <input type="number" inputMode="numeric" value={objetivo} onChange={(e)=>{ setObjetivo(e.target.value); setDoseOverride(null); }} className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md"/>
+                    <input type="number" inputMode="numeric" value={objetivo} onChange={(e) => { setObjetivo(e.target.value); setDoseTouched(false); }}
+                      className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
                   </label>
                 </div>
 
                 <button type="button" onClick={() => setShowPhotoModal(true)} className="w-full inline-flex items-center justify-center gap-gutter-sm py-gutter-sm rounded-md bg-light-surface-container-low border border-light-outline-variant text-light-primary font-label text-label-md">
                   <Icon name="photo_camera" /><span>Calcular CHO y macros desde foto (IA)</span>
                 </button>
+
+                {/* Factores a considerar y Notas adicionales */}
+                <ContextualFactorsSelector
+                  factores={factores}
+                  otroFactor={otroFactor}
+                  notas={notas}
+                  onChangeFactores={setFactores}
+                  onChangeOtroFactor={setOtroFactor}
+                  onChangeNotas={setNotas}
+                />
               </div>
 
-              <article className="rounded-lg bg-light-primary text-light-on-primary p-gutter-xl flex flex-col gap-gutter-lg">
-                <div className="flex items-start justify-between">
+              {/* Tarjeta de Cálculo Educativo + Módulo de Corrección e IOB */}
+              <article className="rounded-lg bg-light-primary text-light-on-primary p-gutter-xl flex flex-col gap-gutter-md">
+                <div className="flex items-start justify-between gap-gutter-sm">
                   <div>
-                    <span className="font-label text-label-md text-light-on-primary-container">Unidades sugeridas</span>
+                    <span className="font-label text-label-md text-light-on-primary-container">Estimación teórica (referencia)</span>
                     <div className="flex items-baseline gap-gutter-xs">
-                      <span className="font-headline text-display-lg-mobile tabular-nums">{fmt(calc.sugerido,1)}</span>
+                      <span className="font-headline text-display-lg-mobile tabular-nums">{fmt(calc.sugeridoTeorico, 1)}</span>
                       <span className="font-headline text-title-lg text-light-on-primary-container">U</span>
                     </div>
                   </div>
-                  <span className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-md"><Icon name="check_circle" /> Cálculo listo</span>
+                  <div className="text-right">
+                    <span className="font-label text-label-sm text-light-on-primary-container block">Pre-bolus ref.</span>
+                    <span className="font-mono text-title-md tabular-nums">{calc.preB} min</span>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-gutter-md pt-gutter-md border-t border-light-on-primary/20">
-                  <div className="rounded-md bg-light-primary-container p-gutter-md flex flex-col gap-gutter-xs">
-                    <div className="flex items-center justify-between">
-                      <TermButton termKey="iob" label="IOB" lightText className="font-label text-label-md" />
-                      <button type="button" onClick={() => { setEditIob(!editIob); setIobManual(editIob ? '' : fmt(iobAuto,2)); }} className="text-light-on-primary-container no-tap p-0"><Icon name={editIob ? 'check' : 'edit'} /></button>
+                {/* Desglose diferenciado: Comida vs Corrección teórica vs IOB */}
+                <div className="grid grid-cols-3 gap-gutter-sm pt-gutter-md border-t border-white/20 text-center">
+                  <div>
+                    <p className="font-label text-label-sm flex justify-center"><TermButton termKey="ratio_comida" label="Comida" lightText /></p>
+                    <p className="font-mono text-mono-md tabular-nums">{fmt(calc.insComida, 2)} U</p>
+                  </div>
+                  <div>
+                    <p className="font-label text-label-sm flex justify-center"><TermButton termKey="isf" label="Corrección teórica" lightText /></p>
+                    <p className="font-mono text-mono-md tabular-nums">{fmt(calc.insCorreccion, 2)} U</p>
+                  </div>
+                  <div>
+                    <p className="font-label text-label-sm flex justify-center"><TermButton termKey="iob" label="IOB en ese momento" lightText /></p>
+                    <p className="font-mono text-mono-md tabular-nums text-light-secondary-container">{fmt(iobAtEvent, 2)} U</p>
+                  </div>
+                </div>
+
+                {/* Advertencia diferenciada de superposición e IOB en corrección */}
+                {calc.correctionEval.hasActiveIOB && (
+                  <div className="rounded-md bg-warning-container text-on-warning-container p-gutter-md flex flex-col gap-gutter-xs">
+                    <div className="flex items-center justify-between gap-gutter-xs">
+                      <span className="font-label text-label-sm font-bold flex items-center gap-1">
+                        <Icon name="warning" className="text-title-md" /> Posible superposición / apilamiento de insulina
+                      </span>
+                      <button type="button" onClick={onGoToIob} className="no-tap font-label text-label-sm underline font-semibold">Ver IOB</button>
                     </div>
-                    {editIob ? (
-                      <input type="number" step="0.1" value={iobManual} onChange={(e)=>setIobManual(e.target.value)} className="w-full rounded-sm border border-white/40 bg-light-primary text-white px-gutter-xs py-gutter-xs font-mono text-mono-md"/>
-                    ) : (
-                      <div className="flex items-baseline justify-between">
-                        <span className="font-mono text-title-lg tabular-nums">{fmt(iob,2)} U</span>
-                        <button type="button" onClick={onGoToIob} className="no-tap font-label text-label-sm text-light-on-primary-container underline">Ver curva</button>
-                      </div>
-                    )}
+                    <p className="font-body text-label-sm leading-snug">
+                      {calc.correctionEval.warningMessage}
+                    </p>
+                    <p className="font-label text-label-sm opacity-90">
+                      Corrección teórica sin IOB: <strong>{fmt(calc.insCorreccion, 2)} U</strong> · IOB activa acumulada (ventana 4h): <strong>{fmt(iobAtEvent, 2)} U</strong>. (Descuento automático deshabilitado hasta validación clínica).
+                    </p>
                   </div>
-                  <div className="rounded-md bg-light-primary-container p-gutter-md flex flex-col gap-gutter-xs">
-                    <span className="font-label text-label-md text-light-on-primary-container">Pre-bolus</span>
-                    <span className="font-mono text-title-lg tabular-nums">{calc.preB} min</span>
-                  </div>
-                </div>
+                )}
 
-                <div className="grid grid-cols-3 gap-gutter-sm pt-gutter-md border-t border-light-on-primary/20 text-center">
-                  <div><p className="font-label text-label-md flex justify-center"><TermButton termKey="ratio_comida" label="Ratio comida" lightText /></p><p className="font-mono text-mono-md">{fmt(calc.insComida,2)} U</p></div>
-                  <div><p className="font-label text-label-md flex justify-center"><TermButton termKey="isf" label="Corrección" lightText /></p><p className="font-mono text-mono-md">{fmt(calc.insCorreccion,2)} U</p></div>
-                  <div><p className="font-label text-label-md text-light-on-primary-container">g/U</p><p className="font-mono text-mono-md">{fmt(calc.gPerUnit,2)}</p></div>
-                </div>
-
+                {/* Confirmación explícita de dosis realmente administrada */}
                 <div className="rounded-md bg-light-primary-container p-gutter-md flex flex-col gap-gutter-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="font-label text-label-sm text-light-on-primary-container">Dosis aplicada ahora → activa IOB (excluye CHO)</span>
-                    {doseOverride !== null && <button type="button" onClick={() => setDoseOverride(null)} className="no-tap font-label text-label-sm text-light-secondary-container underline">Usar sugerida</button>}
-                  </div>
-                  <div className="grid grid-cols-2 gap-gutter-sm">
-                    <select value={insulinType} onChange={(e) => setInsulinType(e.target.value)} className="w-full rounded-sm border border-white/30 bg-light-primary text-white px-gutter-sm py-gutter-xs font-label text-label-md">
-                      <option value="ultrarrapida">Ultrarrápida (3.5h)</option>
-                      <option value="rapida">Rápida/Regular (5h)</option>
-                    </select>
-                    <input type="number" step="0.5" min="0" max="200" inputMode="decimal" value={doseOverride !== null ? doseOverride : calc.sugerido.toFixed(1)} onChange={(e) => setDoseOverride(e.target.value)} className="w-full rounded-sm border border-white/30 bg-light-primary text-white px-gutter-sm py-gutter-xs font-mono text-mono-md"/>
-                  </div>
+                  <label className="flex items-center justify-between gap-gutter-sm cursor-pointer">
+                    <span className="flex items-center gap-gutter-sm font-label text-label-md text-white">
+                      <input type="checkbox" checked={confirmAdministered} onChange={(e) => { setConfirmAdministered(e.target.checked); if (!e.target.checked) setDoseTouched(false); }}
+                        className="h-5 w-5 rounded-sm text-light-secondary focus:ring-0" />
+                      <span>Confirmar insulina administrada</span>
+                    </span>
+                    <span className="font-label text-label-sm text-light-on-primary-container">
+                      {confirmAdministered ? 'Entra a IOB' : 'Sin insulina (0 U)'}
+                    </span>
+                  </label>
+
+                  {confirmAdministered && (
+                    <div className="grid grid-cols-2 gap-gutter-sm pt-gutter-xs">
+                      <div className="flex flex-col gap-gutter-xs">
+                        <span className="font-label text-label-sm text-light-on-primary-container">Tipo insulina</span>
+                        <select value={insulinType} onChange={(e) => setInsulinType(e.target.value)}
+                          className="w-full rounded-sm border border-white/30 bg-light-primary text-white px-gutter-sm py-gutter-xs font-label text-label-md">
+                          <option value="ultrarrapida">Ultrarrápida (240 min)</option>
+                          <option value="rapida">Rápida/Regular (300 min)</option>
+                        </select>
+                      </div>
+                      <div className="flex flex-col gap-gutter-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-label text-label-sm text-light-on-primary-container">Dosis real (U)</span>
+                          {doseTouched && (
+                            <button type="button" onClick={() => setDoseTouched(false)} className="no-tap font-label text-label-sm text-light-secondary-container underline">Sugerida</button>
+                          )}
+                        </div>
+                        <input type="number" step="0.5" min="0" max="200" inputMode="decimal"
+                          value={doseTouched ? doseAdministeredInput : calc.sugeridoTeorico.toFixed(1)}
+                          onChange={(e) => { setDoseTouched(true); setDoseAdministeredInput(e.target.value); }}
+                          className="w-full rounded-sm border border-white/30 bg-light-primary text-white px-gutter-sm py-gutter-xs font-mono text-mono-md" />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                <button onClick={registrarDosisAhora} disabled={saving || (calc.gramos <= 0 && appliedDose <= 0)} className="w-full inline-flex items-center justify-center gap-gutter-sm py-gutter-md rounded-md bg-light-secondary text-light-on-secondary font-label text-label-lg disabled:opacity-50">
+                <button type="button" onClick={handleSave} disabled={saving || (calc.gramos <= 0 && confirmedUnits <= 0)}
+                  className="w-full inline-flex items-center justify-center gap-gutter-sm py-gutter-md rounded-md bg-light-secondary text-light-on-secondary font-label text-label-lg disabled:opacity-50">
                   <Icon name="save" />
-                  <span>{calc.gramos > 0 && appliedDose > 0 ? `Aplicar ahora (${fmt(appliedDose, 1)} U → IOB)` : appliedDose > 0 ? `Aplicar corrección (${fmt(appliedDose, 1)} U → IOB)` : 'Guardar comida ahora'}</span>
+                  <span>
+                    {currentCategory === 'comida_insulina' && `Registrar comida + ${fmt(confirmedUnits, 1)} U`}
+                    {currentCategory === 'solo_correccion' && `Registrar corrección (${fmt(confirmedUnits, 1)} U)`}
+                    {currentCategory === 'comida_sin_insulina' && `Registrar comida sin insulina (${fmt(calc.gramos, 0)}g)`}
+                  </span>
                 </button>
               </article>
-
-              {/* Acceso directo para comidas olvidadas */}
-              <button type="button" onClick={onGoToPastMeal} className="w-full py-gutter-sm px-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant/70 text-light-primary font-label text-label-md flex items-center justify-center gap-gutter-xs hover:bg-light-surface-container">
-                <Icon name="history" className="text-title-md" />
-                <span>¿Se te olvidó apuntar una comida pasada? Regístrala en Bitácora →</span>
-              </button>
             </section>
           )}
 
@@ -1220,18 +1994,25 @@
               </article>
             </section>
           )}
-          <FoodPhotoModal open={showPhotoModal} onClose={() => setShowPhotoModal(false)} onApplyCho={(g) => { setComida(unidad === 'intercambios' ? (g / 15).toFixed(1) : String(g)); setDoseOverride(null); }} />
+
+          <FoodPhotoModal open={showPhotoModal} onClose={() => setShowPhotoModal(false)}
+            onApplyCho={(g) => { setComida(unidad === 'intercambios' ? (g / 15).toFixed(1) : String(g)); setDoseTouched(false); }} />
         </div>
       );
     };
+
+    window.LoginScreen = LoginScreen;
     window.Calculadora = Calculadora;
   </script>
 
-  <!-- ====================== PANTALLA INSULINA ACTIVA ESTIMADA (IOB) ====================== -->
+  <!-- ====================== MÓDULO 5: IOB, BITÁCORA (SIN "+ COMIDA PASADA"), FRANJAS, MAPA Y APP ====================== -->
   <script type="text/jsx">
-    const { useState, useMemo } = React;
-    const { cn, fmt, toLocalDateTimeInput, timeLabel, formatDurationMin } = window.__App;
-    const { INSULIN_PROFILES, getInsulinProfile, generateIOBCurve, generateActivityCurve } = window.IOBEngine;
+    const { useState, useEffect, useCallback, useMemo, useRef } = React;
+    const {
+      DB, cn, fmt, gPerU, factorSubida1g, findFranja, nowTime,
+      todayLabel, timeLabel, formatDurationMin, CATEGORY_META
+    } = window.__App;
+    const { calculateTotalIOB, calculateTotalInsulinActivity, generateIOBCurve, generateActivityCurve, runIOBUnitTests } = window.IOBEngine;
 
     const CURVE_COLORS = ['#006A63', '#B45309', '#612F00', '#396092', '#93000A', '#0F3D6E'];
 
@@ -1280,30 +2061,7 @@
       );
     };
 
-    const InsulinaActivaScreen = ({ injections, iobState, activityState, nowMs, onSaveInjection, onDeleteInjection }) => {
-      const [insulinType, setInsulinType] = useState('ultrarrapida');
-      const [dose, setDose] = useState('');
-      const [whenLocal, setWhenLocal] = useState(() => toLocalDateTimeInput(new Date()));
-      const [editingId, setEditingId] = useState(null);
-      const [formError, setFormError] = useState('');
-
-      const prof = useMemo(() => getInsulinProfile(insulinType), [insulinType]);
-
-      const handleSubmit = async (e) => {
-        e.preventDefault(); setFormError('');
-        const dNum = parseFloat(dose);
-        if (!Number.isFinite(dNum) || dNum <= 0 || dNum > 200) { setFormError('Dosis inválida (0.1 – 200 U).'); return; }
-        const parsedDate = new Date(whenLocal);
-        if (isNaN(parsedDate.getTime()) || parsedDate.getTime() > Date.now() + 60000) { setFormError('La fecha/hora no puede ser futura.'); return; }
-        try {
-          await onSaveInjection({
-            id: editingId || undefined, dose: Number(dNum.toFixed(2)), injectionTimestamp: parsedDate.toISOString(),
-            insulinType: prof.type, onsetMinutes: prof.onsetMinutes, peakMinutes: prof.peakMinutes, diaMinutes: prof.diaMinutes, curveVersion: prof.curveVersion
-          });
-          setEditingId(null); setDose(''); setWhenLocal(toLocalDateTimeInput(new Date()));
-        } catch (err) { setFormError(err.message); }
-      };
-
+    const InsulinaActivaScreen = ({ injections, iobState, activityState, nowMs, onEditRecord, onDeleteRecord }) => {
       const activeDetails = useMemo(() => iobState.details.filter((d) => !d.valid || d.isActive), [iobState]);
       const expiredDetails = useMemo(() => iobState.details.filter((d) => d.valid && !d.isActive), [iobState]);
 
@@ -1320,7 +2078,7 @@
                 {iobState.status === 'unavailable' ? 'Estimación no disponible' : iobState.status === 'no_records' ? 'Sin registros' : 'Registros íntegros'}
               </span>
             </div>
-            <p className="font-body text-body-md text-light-on-surface-variant">Curva exponencial desde la aplicación. Actualizado: <strong className="font-mono">{lastUpd}</strong></p>
+            <p className="font-body text-body-md text-light-on-surface-variant">Hora cero = hora real de aplicación. Actualizado: <strong className="font-mono">{lastUpd}</strong></p>
           </header>
 
           <article className="rounded-lg bg-light-primary text-light-on-primary p-gutter-xl flex flex-col gap-gutter-md">
@@ -1339,33 +2097,51 @@
             </div>
           </article>
 
-          {/* Inyecciones activas ahora */}
+          {/* Inyecciones activas con botón de lápiz funcional */}
           <section className="flex flex-col gap-gutter-sm">
-            <h2 className="font-headline text-title-lg">Inyecciones activas ahora ({activeDetails.length})</h2>
+            <h2 className="font-headline text-title-lg">Inyecciones activas ({activeDetails.length})</h2>
             {activeDetails.length === 0 ? (
               <div className="rounded-lg bg-white border border-light-outline-variant p-gutter-md text-center font-body text-body-md text-light-on-surface-variant">
-                No tienes insulina rápida activa en este momento (IOB = 0,00 U).
+                No hay insulina activa registrada en este momento (0,00 U). Registra una dosis desde la Calculadora.
               </div>
             ) : (
               activeDetails.map((item) => {
-                const inj = item.injection;
+                const rec = item.injection;
+                const cat = CATEGORY_META[rec.category] || CATEGORY_META.comida_insulina;
                 return (
-                  <article key={inj.id} className="rounded-lg bg-white border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
-                    <div className="flex items-start justify-between">
+                  <article key={rec.id} className="rounded-lg bg-white border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+                    <div className="flex items-start justify-between gap-2">
                       <div>
-                        <span className="font-mono text-title-md font-bold text-light-primary">{fmt(inj.dose, 2)} U</span> · <span className="font-label text-label-sm">{inj.insulinType === 'rapida' ? 'Rápida/Regular' : 'Ultrarrápida'}</span>
-                        <p className="font-label text-label-sm text-light-on-surface-variant">Aplicada: {new Date(inj.injectionTimestamp).toLocaleString('es', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-title-md font-bold text-light-primary">{fmt(rec.insulina_administrada, 2)} U</span>
+                          <span className="font-label text-label-sm text-light-on-surface-variant">· {rec.insulinType === 'rapida' ? 'Rápida/Regular (300 min)' : 'Ultrarrápida (240 min)'}</span>
+                          <span className={cn('px-2 py-0.5 rounded-full font-label text-label-sm', cat.cls)}>{cat.label}</span>
+                        </div>
+                        <p className="font-label text-label-sm text-light-on-surface-variant mt-0.5">
+                          Administrada: <strong>{new Date(rec.injectionTimestamp).toLocaleString('es', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</strong>
+                          {rec.createdAt && rec.createdAt !== rec.injectionTimestamp ? ` · Registrada: ${timeLabel(rec.createdAt)}` : ''}
+                        </p>
                       </div>
-                      <div className="flex gap-1">
-                        <button type="button" onClick={() => { setEditingId(inj.id); setInsulinType(inj.insulinType); setDose(String(inj.dose)); setWhenLocal(toLocalDateTimeInput(inj.injectionTimestamp)); }} className="p-1 text-light-primary no-tap"><Icon name="edit" /></button>
-                        <button type="button" onClick={() => onDeleteInjection(inj.id)} className="p-1 text-light-error no-tap"><Icon name="delete" /></button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button type="button" onClick={() => onEditRecord(rec)} aria-label="Editar inyección"
+                          className="p-2 rounded-full bg-light-surface-container-low text-light-primary hover:bg-light-surface-container no-tap">
+                          <Icon name="edit" className="text-title-md" />
+                        </button>
+                        <button type="button" onClick={() => onDeleteRecord(rec.id)} aria-label="Eliminar inyección"
+                          className="p-2 rounded-full text-light-error hover:bg-light-error-container/40 no-tap">
+                          <Icon name="delete" className="text-title-md" />
+                        </button>
                       </div>
                     </div>
+
+                    <FactorBadges factores={rec.factores} otroFactor={rec.otroFactor} />
+                    {rec.notas && <p className="font-body text-label-sm text-light-on-surface-variant italic">“{rec.notas}”</p>}
+
                     {item.valid ? (
                       <div className="grid grid-cols-3 gap-gutter-xs pt-gutter-xs border-t border-light-outline-variant/50 text-center">
                         <div><p className="font-label text-label-sm">IOB actual</p><p className="font-mono text-mono-md text-light-primary font-semibold">{fmt(item.iob, 2)} U</p></div>
                         <div><p className="font-label text-label-sm">Transcurrido</p><p className="font-mono text-label-md">{formatDurationMin(item.elapsedMinutes)}</p></div>
-                        <div><p className="font-label text-label-sm">Restante</p><p className="font-mono text-label-md">{formatDurationMin(item.remainingMinutes)}</p></div>
+                        <div><p className="font-label text-label-sm">Restante modelo</p><p className="font-mono text-label-md">{formatDurationMin(item.remainingMinutes)}</p></div>
                       </div>
                     ) : <p className="font-label text-label-sm text-light-error">{item.error}</p>}
                   </article>
@@ -1374,65 +2150,148 @@
             )}
           </section>
 
-          <DynamicCurveChart title="Gráfica 1: Insulina activa residual" subtitle="Unidades activas en el tiempo" yUnit="U" curveData={iobCurve} decimals={2} areaColor="#00274E" />
+          <DynamicCurveChart title="Gráfica 1: Insulina activa residual" subtitle="Ultrarrápida 240 min · Rápida 300 min" yUnit="U" curveData={iobCurve} decimals={2} areaColor="#00274E" />
           <DynamicCurveChart title="Gráfica 2: Actividad farmacodinámica instantánea" subtitle="Tasa estimada (-dIOB/dt)" yUnit="U/min" curveData={actCurve} decimals={3} areaColor="#006A63" />
-
-          {/* Registro / Edición manual de inyección reciente */}
-          <form onSubmit={handleSubmit} className="rounded-lg bg-white border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
-            <div className="flex items-center justify-between">
-              <h2 className="font-headline text-title-lg">{editingId ? 'Editar inyección' : 'Registrar dosis manual'}</h2>
-              {editingId && <button type="button" onClick={() => { setEditingId(null); setDose(''); }} className="font-label text-label-md text-light-primary no-tap">Cancelar</button>}
-            </div>
-            <div className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded-md bg-light-surface-container">
-              {Object.values(INSULIN_PROFILES).map((p) => (
-                <button key={p.type} type="button" onClick={() => setInsulinType(p.type)} className={cn('py-gutter-sm rounded-sm font-label text-label-md', insulinType === p.type ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant')}>{p.label}</button>
-              ))}
-            </div>
-            <p className="font-label text-label-sm text-light-on-surface-variant">Inicio <strong>{prof.onsetMinutes} min</strong> · Pico <strong>{prof.peakMinutes} min</strong> · Duración <strong>{prof.diaMinutes} min</strong></p>
-            <div className="grid grid-cols-2 gap-gutter-md">
-              <label className="flex flex-col gap-gutter-xs"><span className="font-label text-label-md">Unidades (U)</span><input type="number" step="0.5" min="0.1" max="200" required value={dose} onChange={(e) => setDose(e.target.value)} placeholder="Ej. 4.5" className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md"/></label>
-              <label className="flex flex-col gap-gutter-xs"><span className="font-label text-label-md">Fecha y hora</span><input type="datetime-local" required value={whenLocal} onChange={(e) => setWhenLocal(e.target.value)} className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-sm py-gutter-sm font-mono text-label-md"/></label>
-            </div>
-            {formError && <div className="rounded-md bg-light-error-container/70 text-light-on-error-container font-label text-label-md px-gutter-md py-gutter-sm">{formError}</div>}
-            <button type="submit" className="w-full py-gutter-md rounded-md bg-light-secondary text-light-on-secondary font-label text-label-lg">{editingId ? 'Guardar cambios' : 'Registrar inyección'}</button>
-          </form>
 
           {expiredDetails.length > 0 && (
             <details className="rounded-lg bg-light-surface-container-low border border-light-outline-variant p-gutter-md">
-              <summary className="font-label text-label-md text-light-on-surface-variant cursor-pointer">Historial finalizado (IOB = 0,00 U · {expiredDetails.length})</summary>
+              <summary className="font-label text-label-md text-light-on-surface-variant cursor-pointer">Historial finalizado del modelo (IOB = 0,00 U · {expiredDetails.length})</summary>
               <div className="flex flex-col gap-gutter-xs mt-gutter-sm">
-                {expiredDetails.map((item) => (
-                  <div key={item.injection.id} className="flex items-center justify-between text-label-sm py-1 border-t border-light-outline-variant/40">
-                    <span>{fmt(item.injection.dose, 1)} U ({item.injection.insulinType === 'rapida' ? 'Rápida' : 'Ultrarrápida'}) · {new Date(item.injection.injectionTimestamp).toLocaleString('es', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
-                    <button type="button" onClick={() => onDeleteInjection(item.injection.id)} className="text-light-error no-tap"><Icon name="delete" className="text-title-md" /></button>
-                  </div>
-                ))}
+                {expiredDetails.map((item) => {
+                  const rec = item.injection;
+                  return (
+                    <div key={rec.id} className="flex items-center justify-between text-label-sm py-1.5 border-t border-light-outline-variant/40">
+                      <span>{fmt(rec.insulina_administrada, 1)} U ({rec.insulinType === 'rapida' ? 'Rápida' : 'Ultrarrápida'}) · {new Date(rec.injectionTimestamp).toLocaleString('es', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                      <div className="flex items-center gap-1">
+                        <button type="button" onClick={() => onEditRecord(rec)} aria-label="Editar" className="p-1 text-light-primary no-tap"><Icon name="edit" className="text-title-md" /></button>
+                        <button type="button" onClick={() => onDeleteRecord(rec.id)} aria-label="Eliminar" className="p-1 text-light-error no-tap"><Icon name="delete" className="text-title-md" /></button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </details>
           )}
 
-          <aside className="rounded-lg bg-warning-container/60 border border-warning/30 p-gutter-md font-body text-label-md text-on-warning-container">
-            <strong>Advertencia:</strong> La insulina activa mostrada es una estimación matemática basada en las inyecciones registradas. La actividad real puede variar según la absorción, la actividad física y otros factores fisiológicos.
+          <aside className="rounded-lg bg-warning-container/60 border border-warning/30 p-gutter-md flex flex-col gap-gutter-xs font-body text-label-md text-on-warning-container">
+            <p><strong>Advertencia:</strong> La insulina activa mostrada es una estimación matemática basada en las inyecciones registradas. La actividad real puede variar según la absorción, la actividad física y otros factores fisiológicos.</p>
+            <p className="text-label-sm opacity-90">La duración de 4 horas (240 min) para insulina ultrarrápida es un parámetro del modelo experimental y no garantiza que el efecto fisiológico de la insulina haya terminado.</p>
           </aside>
         </div>
       );
     };
-    window.InsulinaActivaScreen = InsulinaActivaScreen;
-  </script>
 
-  <!-- ====================== PANTALLAS FRANJAS, BITÁCORA (COMIDAS PASADAS), MAPA Y APP ====================== -->
-  <script type="text/jsx">
-    const { useState, useEffect, useCallback, useMemo } = React;
-    const { DB, cn, fmt, gPerU, factorSubida1g, findFranja, nowTime, toLocalDateInput, todayLabel, timeLabel, estadoAuditoria } = window.__App;
-    const { calculateTotalIOB, calculateTotalInsulinActivity, runIOBUnitTests } = window.IOBEngine;
+    /* ---------- Bitácora Unificada (SIN "+ Comida pasada", con historial y edición) ---------- */
+    const Bitacora = ({ records, nowMs, onEditRecord, onOpenCheck4h, onDeleteRecord }) => {
+      return (
+        <div className="px-page-margin pt-gutter-xl pb-gutter-md flex flex-col gap-gutter-md">
+          <div>
+            <h1 className="font-headline text-headline-md">Bitácora</h1>
+            <p className="font-body text-body-md text-light-on-surface-variant">
+              Historial completo sincronizado. Todos los nuevos registros se realizan desde la Calculadora.
+            </p>
+          </div>
 
-    const ETIQUETA_META = {
-      entreno:        { icon: 'fitness_center', label: 'Entreno' },
-      grasa_proteina: { icon: 'restaurant_menu', label: 'Alta en grasa' },
-      estres:         { icon: 'sentiment_stressed', label: 'Estrés' }
+          {records.length === 0 && (
+            <div className="rounded-lg bg-white border border-light-outline-variant p-gutter-xl text-center text-light-on-surface-variant">
+              Aún no hay registros. Usa la Calculadora para registrar comidas, correcciones o dosis.
+            </div>
+          )}
+
+          {records.map((rec) => {
+            const cat = CATEGORY_META[rec.category] || CATEGORY_META.comida_insulina;
+            const insAdm = Number(rec.insulina_administrada) || 0;
+            // IOB actual de este registro específico
+            const currentSingle = insAdm > 0
+              ? window.IOBEngine.calculateSingleInjectionIOB({ ...rec, dose: insAdm }, nowMs)
+              : null;
+            const currentRecIOB = currentSingle?.valid ? currentSingle.iob : 0;
+
+            return (
+              <article key={rec.id} className="rounded-lg bg-white border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-sm fade-up">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={cn('inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-label text-label-sm', cat.cls)}>
+                        <Icon name={cat.icon} className="text-[13px]" /> {cat.label}
+                      </span>
+                      <span className="font-headline text-title-md">{rec.franja_nombre || 'Registro'}</span>
+                    </div>
+                    <p className="font-label text-label-md text-light-on-surface-variant mt-1">
+                      Hora real: <strong>{todayLabel(rec.injectionTimestamp)} · {timeLabel(rec.injectionTimestamp)}</strong>
+                      {rec.cho_gramos > 0 ? ` · ${fmt(rec.cho_gramos, 0)}g CHO (${fmt(rec.intercambios, 1)} inter)` : ' · 0g CHO'}
+                      {insAdm > 0 ? ` · ${fmt(insAdm, 1)} U` : ' · 0 U'}
+                    </p>
+                    <p className="font-label text-label-sm text-light-on-surface-variant/80">
+                      Registrado en app: {todayLabel(rec.createdAt)} {timeLabel(rec.createdAt)}
+                      {rec.glucosa_inicial != null ? ` · Glucosa inicial: ${fmt(rec.glucosa_inicial, 0)} mg/dL` : ''}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button type="button" onClick={() => onEditRecord(rec)} aria-label="Editar registro"
+                      className="p-2 rounded-full bg-light-surface-container-low text-light-primary hover:bg-light-surface-container no-tap">
+                      <Icon name="edit" className="text-title-md" />
+                    </button>
+                    <button type="button" onClick={() => onDeleteRecord(rec.id)} aria-label="Eliminar registro"
+                      className="p-2 rounded-full text-light-error hover:bg-light-error-container/40 no-tap">
+                      <Icon name="delete" className="text-title-md" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Diferenciación explícita: IOB histórica en ese momento vs IOB actual */}
+                <div className="flex flex-wrap gap-2 text-label-sm font-mono bg-light-surface-container-low px-gutter-md py-gutter-xs rounded-md">
+                  <span>IOB en ese momento: <strong>{fmt(rec.historicalIOB ?? 0, 2)} U</strong></span>
+                  {insAdm > 0 && <span>· IOB actual de esta dosis: <strong className="text-light-primary">{fmt(currentRecIOB, 2)} U</strong></span>}
+                </div>
+
+                <FactorBadges factores={rec.factores} otroFactor={rec.otroFactor} />
+                {rec.notas && <p className="font-body text-label-md text-light-on-surface-variant italic">“{rec.notas}”</p>}
+
+                {/* Estado y seguimiento de glucemia a las 4h */}
+                {rec.glucosa_final == null ? (
+                  <div className="flex justify-between items-center pt-2 border-t border-light-outline-variant/60">
+                    <span className="px-2.5 py-0.5 rounded-full bg-light-surface-container font-label text-label-sm text-light-on-surface-variant">
+                      Seguimiento 4h pendiente
+                    </span>
+                    <button type="button" onClick={() => onOpenCheck4h(rec)}
+                      className="px-gutter-md py-gutter-xs rounded-md bg-light-primary text-white font-label text-label-md">
+                      Registrar glucemia 4h
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1 pt-2 border-t border-light-outline-variant/60">
+                    <div className="flex flex-wrap justify-between items-center gap-2">
+                      <span className="font-mono text-mono-md">
+                        4h: <strong>{fmt(rec.glucosa_final, 0)} mg/dL</strong>
+                        {rec.fecha_medicion_4h ? ` (${timeLabel(rec.fecha_medicion_4h)})` : ''}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className={cn('px-2.5 py-0.5 rounded-full font-label text-label-sm',
+                          rec.estado === 'en_rango' ? 'bg-light-secondary-container text-light-on-secondary-container' :
+                          rec.estado === 'falto' ? 'bg-warning-container text-on-warning-container' : 'bg-light-error-container text-light-on-error-container')}>
+                          {rec.estado === 'en_rango' ? 'En rango' : rec.estado === 'falto' ? 'Faltó insulina' : 'Sobró insulina'}
+                        </span>
+                        {rec.ratio_real != null && (
+                          <span className="font-mono text-label-sm bg-light-surface-container-low px-2 py-0.5 rounded-full">
+                            Real: {fmt(rec.ratio_real, 2)} U/15g
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {rec.notas_4h && <p className="font-body text-label-sm text-light-on-surface-variant">Nota 4h: {rec.notas_4h}</p>}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      );
     };
 
-    const Franjas = ({ franjas, onSaveFranja }) => {
+    /* ---------- Franjas Horarias + Configuración de Recordatorio 4h ---------- */
+    const Franjas = ({ perfil, franjas, onSaveFranja, onToggleReminders4h }) => {
       const [editing, setEditing] = useState({});
       const [draft, setDraft] = useState({});
       const franjaActiva = useMemo(() => findFranja(franjas, nowTime()), [franjas]);
@@ -1445,12 +2304,36 @@
       };
       const updateD = (id, k, v) => setDraft({ ...draft, [id]: { ...draft[id], [k]: v } });
 
+      const remindersOn = perfil?.reminders_4h !== false;
+
       return (
         <div className="px-page-margin pt-gutter-xl pb-gutter-md flex flex-col gap-gutter-md">
           <div>
-            <h1 className="font-headline text-headline-md">Franjas Horarias</h1>
+            <h1 className="font-headline text-headline-md">Franjas y Ajustes</h1>
             <p className="font-body text-body-md text-light-on-surface-variant">Toca cualquier término subrayado para ver su definición.</p>
           </div>
+
+          {/* Configuración: Recordatorio de glucemia a las 4 horas */}
+          <section className="rounded-lg bg-white border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-xs">
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <div className="flex items-center gap-gutter-sm">
+                <Icon name="notifications_active" className="text-light-primary text-title-lg" />
+                <div>
+                  <h2 className="font-headline text-title-md">Recordatorio de glucemia a las 4 horas</h2>
+                  <p className="font-label text-label-sm text-light-on-surface-variant">Programado desde la hora real de cada registro</p>
+                </div>
+              </div>
+              <button type="button" role="switch" aria-checked={remindersOn} onClick={() => onToggleReminders4h(!remindersOn)}
+                className={cn('px-gutter-md py-gutter-xs rounded-full font-label text-label-md transition-colors',
+                  remindersOn ? 'bg-light-secondary text-white' : 'bg-light-surface-container text-light-on-surface-variant')}>
+                {remindersOn ? 'Activado' : 'Desactivado'}
+              </button>
+            </div>
+            <p className="font-body text-label-sm text-light-on-surface-variant pt-1">
+              Complementario; no sustituye las mediciones de glucemia que necesites realizar antes de las 4 horas. En dispositivos móviles requiere permisos de notificación activos.
+            </p>
+          </section>
+
           {franjas.map((f) => {
             const isEd = !!editing[f.id], isAct = franjaActiva?.id === f.id, gPU = gPerU(f.u_por_inter), f1g = factorSubida1g(f.isf, gPU), d = draft[f.id] || {};
             return (
@@ -1485,232 +2368,15 @@
       );
     };
 
-    /* ---------- Bitácora: incluye registro de comidas pasadas sin tocar IOB ---------- */
-    const Bitacora = ({ perfil, franjas, bitacora, onSaveLog, onDeleteLog, initialOpenNew = false, onConsumedOpenNew }) => {
-      const [editing4h, setEditing4h] = useState(null);
-      const [val4h, setVal4h] = useState('');
-      const [nuevo, setNuevo] = useState(initialOpenNew);
-      const [unidadForm, setUnidadForm] = useState(perfil?.unidad_cho || 'intercambios');
-      const [nForm, setNForm] = useState({
-        nombre: '', fecha: toLocalDateInput(new Date()), hora: '12:15',
-        glucosa_inicial: '', cho_input: '', insulina: '', glucosa_4h: '', etiquetas: []
-      });
-
-      useEffect(() => {
-        if (initialOpenNew) {
-          setNuevo(true);
-          if (onConsumedOpenNew) onConsumedOpenNew();
-        }
-      }, [initialOpenNew, onConsumedOpenNew]);
-
-      const toggleEtq = (k) => setNForm((f) => ({
-        ...f,
-        etiquetas: f.etiquetas.includes(k) ? f.etiquetas.filter((x) => x !== k) : [...f.etiquetas, k]
-      }));
-
-      const crearComidaPasada = async (e) => {
-        e.preventDefault();
-        const horaStr = nForm.hora || '12:00';
-        const franja = findFranja(franjas, horaStr);
-        const rawCho = parseFloat(nForm.cho_input) || 0;
-        const gramos = unidadForm === 'intercambios' ? rawCho * 15 : rawCho;
-        const intercambios = unidadForm === 'intercambios' ? rawCho : rawCho / 15;
-        const insulina = parseFloat(nForm.insulina) || 0;
-        const glucosaIni = parseFloat(nForm.glucosa_inicial) || 100;
-        const glucosa4h = parseFloat(nForm.glucosa_4h);
-
-        const [yy, mm, dd] = (nForm.fecha || toLocalDateInput(new Date())).split('-').map(Number);
-        const [hh, min] = horaStr.split(':').map(Number);
-        const fechaObj = new Date(yy, (mm || 1) - 1, dd || 1, hh || 0, min || 0, 0);
-
-        const has4h = Number.isFinite(glucosa4h) && glucosa4h >= 20;
-        const isf = Number(franja?.isf ?? 15);
-        const ajuste = has4h ? (glucosa4h - glucosaIni) / isf : null;
-        const ratioRealU = has4h && intercambios > 0 ? (insulina + ajuste) / intercambios : null;
-        const estado = has4h ? estadoAuditoria(glucosaIni, glucosa4h) : 'pendiente';
-
-        await onSaveLog({
-          nombre: nForm.nombre.trim(),
-          fecha_hora: fechaObj.toISOString(),
-          franja_id: franja?.id || null,
-          franja_nombre: franja?.nombre || '',
-          glucosa_inicial: glucosaIni,
-          cho_gramos: Math.round(gramos * 10) / 10,
-          intercambios: Number(intercambios.toFixed(2)),
-          insulina: Number(insulina.toFixed(2)),
-          etiquetas: nForm.etiquetas,
-          es_limpio: nForm.etiquetas.length === 0,
-          glucosa_final: has4h ? glucosa4h : null,
-          ajuste_insulina: has4h ? Number(ajuste.toFixed(2)) : null,
-          ratio_real: ratioRealU != null ? Number(ratioRealU.toFixed(2)) : null,
-          estado,
-          fecha_check_4h: new Date(fechaObj.getTime() + 3.5 * 3600 * 1000).toISOString()
-        });
-
-        setNuevo(false);
-        setNForm({ nombre: '', fecha: toLocalDateInput(new Date()), hora: '12:15', glucosa_inicial: '', cho_input: '', insulina: '', glucosa_4h: '', etiquetas: [] });
-      };
-
-      const guardar4h = (log) => {
-        const final = parseFloat(val4h); if (!final || final < 20) return;
-        const franja = franjas.find((f) => f.id === log.franja_id) || {};
-        const isf = Number(franja.isf ?? 15);
-        const ajuste = (final - log.glucosa_inicial) / isf;
-        const ratioRealU = log.intercambios > 0 ? (Number(log.insulina) + ajuste) / log.intercambios : null;
-        onSaveLog({
-          ...log,
-          glucosa_final: final,
-          ajuste_insulina: Number(ajuste.toFixed(2)),
-          ratio_real: ratioRealU ? Number(ratioRealU.toFixed(2)) : null,
-          estado: estadoAuditoria(log.glucosa_inicial, final),
-          es_limpio: (log.etiquetas || []).length === 0
-        });
-        setEditing4h(null); setVal4h('');
-      };
-
-      return (
-        <div className="px-page-margin pt-gutter-xl pb-gutter-md flex flex-col gap-gutter-md">
-          <div className="flex items-start justify-between gap-gutter-sm">
-            <div>
-              <h1 className="font-headline text-headline-md">Bitácora</h1>
-              <p className="font-body text-body-md text-light-on-surface-variant">Historial de comidas y auditoría a las 4 h (sin alterar tu IOB actual).</p>
-            </div>
-            <button type="button" onClick={() => setNuevo(!nuevo)} className="shrink-0 inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
-              <Icon name={nuevo ? 'close' : 'add'} className="text-title-md" />
-              <span>{nuevo ? 'Cerrar' : 'Comida pasada'}</span>
-            </button>
-          </div>
-
-          {nuevo && (
-            <form onSubmit={crearComidaPasada} className="rounded-lg bg-white border-2 border-light-primary p-gutter-lg flex flex-col gap-gutter-md fade-up">
-              <div>
-                <h2 className="font-headline text-title-lg text-light-primary">Apuntar comida pasada</h2>
-                <p className="font-label text-label-sm text-light-on-surface-variant">Se guarda en tu historial y Mapa de Sensibilidad sin modificar tu IOB de ahorita.</p>
-              </div>
-
-              <div className="flex items-center gap-gutter-sm p-gutter-xs rounded-full bg-light-surface-container">
-                <button type="button" onClick={() => setUnidadForm('intercambios')} className={cn('flex-1 py-1.5 rounded-full font-label text-label-sm no-tap', unidadForm === 'intercambios' ? 'bg-white text-light-primary shadow-xs' : 'text-light-on-surface-variant')}>Intercambios (15g)</button>
-                <button type="button" onClick={() => setUnidadForm('gramos')} className={cn('flex-1 py-1.5 rounded-full font-label text-label-sm no-tap', unidadForm === 'gramos' ? 'bg-white text-light-primary shadow-xs' : 'text-light-on-surface-variant')}>Gramos (g)</button>
-              </div>
-
-              <label className="flex flex-col gap-gutter-xs">
-                <span className="font-label text-label-md text-light-on-surface-variant">Descripción (opcional)</span>
-                <input type="text" value={nForm.nombre} onChange={(e) => setNForm({ ...nForm, nombre: e.target.value })} placeholder="Ej. Almuerzo: pollo con arroz" className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-body text-body-md" />
-              </label>
-
-              <div className="grid grid-cols-2 gap-gutter-md">
-                <label className="flex flex-col gap-gutter-xs">
-                  <span className="font-label text-label-md text-light-on-surface-variant">Fecha</span>
-                  <input type="date" required value={nForm.fecha} onChange={(e) => setNForm({ ...nForm, fecha: e.target.value })} className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-sm py-gutter-sm font-mono text-label-md" />
-                </label>
-                <label className="flex flex-col gap-gutter-xs">
-                  <span className="font-label text-label-md text-light-on-surface-variant">Hora en que comiste</span>
-                  <input type="time" required value={nForm.hora} onChange={(e) => setNForm({ ...nForm, hora: e.target.value })} className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
-                </label>
-                <label className="flex flex-col gap-gutter-xs">
-                  <span className="font-label text-label-md text-light-on-surface-variant">{unidadForm === 'intercambios' ? 'Intercambios (15g)' : 'Carbohidratos (g)'}</span>
-                  <input type="number" step="0.5" min="0" required value={nForm.cho_input} onChange={(e) => setNForm({ ...nForm, cho_input: e.target.value })} placeholder={unidadForm === 'intercambios' ? 'Ej. 3' : 'Ej. 45'} className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
-                </label>
-                <label className="flex flex-col gap-gutter-xs">
-                  <span className="font-label text-label-md text-light-on-surface-variant">Insulina puesta (U)</span>
-                  <input type="number" step="0.5" min="0" required value={nForm.insulina} onChange={(e) => setNForm({ ...nForm, insulina: e.target.value })} placeholder="Ej. 8" className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
-                </label>
-                <label className="flex flex-col gap-gutter-xs">
-                  <span className="font-label text-label-md text-light-on-surface-variant">Glucosa antes (mg/dL)</span>
-                  <input type="number" inputMode="numeric" required value={nForm.glucosa_inicial} onChange={(e) => setNForm({ ...nForm, glucosa_inicial: e.target.value })} placeholder="Ej. 110" className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
-                </label>
-                <label className="flex flex-col gap-gutter-xs">
-                  <span className="font-label text-label-md text-light-on-surface-variant">Glucosa a las 4h (opc.)</span>
-                  <input type="number" inputMode="numeric" value={nForm.glucosa_4h} onChange={(e) => setNForm({ ...nForm, glucosa_4h: e.target.value })} placeholder="Si ya pasaron 4h" className="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-md" />
-                </label>
-              </div>
-
-              <div className="flex flex-col gap-gutter-xs">
-                <span className="font-label text-label-sm text-light-on-surface-variant">Contexto (si marcas alguno, no altera el ratio base del Mapa)</span>
-                <div className="flex flex-wrap gap-gutter-xs">
-                  {Object.entries(ETIQUETA_META).map(([k, m]) => (
-                    <button key={k} type="button" onClick={() => toggleEtq(k)} className={cn('no-tap inline-flex items-center gap-1 px-gutter-md py-1.5 rounded-full font-label text-label-sm border', nForm.etiquetas.includes(k) ? 'bg-light-primary text-white border-light-primary' : 'bg-light-surface-container-low text-light-on-surface-variant border-light-outline-variant')}>
-                      <Icon name={m.icon} className="text-label-md" /> {m.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <button type="submit" className="w-full py-gutter-md rounded-md bg-light-secondary text-white font-label text-label-lg">
-                Guardar comida en Bitácora
-              </button>
-            </form>
-          )}
-
-          {bitacora.length === 0 && !nuevo && <div className="rounded-lg bg-white border p-gutter-xl text-center text-light-on-surface-variant">Aún no hay comidas registradas.</div>}
-
-          {bitacora.map((log) => (
-            <article key={log.id} className="rounded-lg bg-white border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-sm">
-              <div className="flex justify-between gap-2">
-                <div>
-                  <h2 className="font-body text-title-md">{log.nombre || log.franja_nombre || 'Comida'}</h2>
-                  <p className="font-label text-label-md text-light-on-surface-variant">
-                    {todayLabel(log.fecha_hora)} · {timeLabel(log.fecha_hora)} · {fmt(log.cho_gramos,0)}g ({fmt(log.intercambios,1)} inter) · {fmt(log.insulina,1)} U
-                    {log.franja_nombre ? ` · ${log.franja_nombre}` : ''}
-                  </p>
-                </div>
-                <span className={cn('px-gutter-sm py-0.5 rounded-full font-label text-label-md h-fit shrink-0',
-                  log.estado === 'en_rango' ? 'bg-light-secondary-container text-light-on-secondary-container' :
-                  log.estado === 'falto' ? 'bg-warning-container text-on-warning-container' :
-                  log.estado === 'sobo' ? 'bg-light-error-container text-light-on-error-container' : 'bg-light-surface-container')}>
-                  {log.estado === 'pendiente' ? 'Pendiente 4h' : log.estado === 'en_rango' ? 'En rango' : log.estado === 'falto' ? 'Faltó insulina' : 'Sobró insulina'}
-                </span>
-              </div>
-
-              {(log.etiquetas || []).length > 0 && (
-                <div className="flex flex-wrap gap-1">
-                  {log.etiquetas.map((k) => (
-                    <span key={k} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-light-surface-container-low text-light-on-surface-variant font-label text-label-sm">
-                      <Icon name={ETIQUETA_META[k]?.icon || 'label'} className="text-label-sm" /> {ETIQUETA_META[k]?.label || k}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {editing4h === log.id ? (
-                <div className="flex gap-gutter-sm pt-2 border-t">
-                  <input type="number" value={val4h} onChange={(e)=>setVal4h(e.target.value)} placeholder="mg/dL" className="flex-1 rounded-md border px-2 font-mono"/>
-                  <button onClick={() => guardar4h(log)} className="px-gutter-md rounded-md bg-light-secondary text-white font-label">Guardar</button>
-                  <button onClick={() => setEditing4h(null)} className="px-gutter-md rounded-md bg-light-surface-container font-label">Cancelar</button>
-                </div>
-              ) : log.estado === 'pendiente' ? (
-                <div className="flex justify-between items-center pt-2 border-t">
-                  <button onClick={() => onDeleteLog(log.id)} className="text-light-error no-tap"><Icon name="delete" /></button>
-                  <button onClick={() => { setEditing4h(log.id); setVal4h(String(log.glucosa_inicial || 100)); }} className="px-gutter-md py-gutter-xs rounded-md bg-light-primary text-white font-label text-label-md">Registrar glucosa 4h</button>
-                </div>
-              ) : (
-                <div className="flex justify-between items-center pt-2 border-t font-mono text-mono-md">
-                  <span>4h: {fmt(log.glucosa_final,0)} mg/dL</span>
-                  <div className="flex items-center gap-2">
-                    {log.ratio_real != null && <span className="text-label-md bg-light-surface-container-low px-2 py-0.5 rounded-full">Real: {fmt(log.ratio_real,2)} U/15g</span>}
-                    <button onClick={() => onDeleteLog(log.id)} className="text-light-on-surface-variant no-tap"><Icon name="delete" className="text-title-md" /></button>
-                  </div>
-                </div>
-              )}
-            </article>
-          ))}
-        </div>
-      );
-    };
-
-    /* ---------- Mapa de Sensibilidad con gráfica SVG ---------- */
-    const Mapa = ({ franjas, bitacora }) => {
+    /* ---------- Mapa de Sensibilidad ---------- */
+    const Mapa = ({ franjas, records }) => {
       const stats = useMemo(() => franjas.map((f) => {
-        const limpios = bitacora.filter((b) => b.franja_id === f.id && b.es_limpio && b.ratio_real != null && b.estado !== 'pendiente');
-        const ratioRealU = limpios.length ? limpios.reduce((s,b)=>s + Number(b.ratio_real),0) / limpios.length : null;
+        const evaluados = records.filter((b) => b.franja_id === f.id && b.ratio_real != null && b.glucosa_final != null);
+        const ratioRealU = evaluados.length ? evaluados.reduce((s,b)=>s + Number(b.ratio_real),0) / evaluados.length : null;
         const gPUConf = gPerU(f.u_por_inter);
         const gPUReal = ratioRealU != null ? 15 / ratioRealU : null;
-        return { franja: f, n: limpios.length, gPUConf, gPUReal, ratioRealU };
-      }), [franjas, bitacora]);
-
-      const validClean = stats.filter((s) => s.n >= 3 && s.gPUReal != null);
-      const masSensible = validClean.length ? validClean.reduce((a, b) => (b.gPUReal > a.gPUReal ? b : a)) : null;
-      const masResistente = validClean.length ? validClean.reduce((a, b) => (b.gPUReal < a.gPUReal ? b : a)) : null;
+        return { franja: f, n: evaluados.length, gPUConf, gPUReal, ratioRealU };
+      }), [franjas, records]);
 
       const W = 320, H = 190, pad = { t: 12, r: 8, b: 26, l: 28 };
       const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
@@ -1759,39 +2425,31 @@
               </div>
               <div className="text-right">
                 <p className="font-mono text-mono-md text-light-primary">{s.ratioRealU ? `Real: ${fmt(s.ratioRealU,2)} U/15g` : 'Sin datos 4h'}</p>
-                <p className="font-label text-label-sm text-light-on-surface-variant">{s.n} {s.n === 1 ? 'limpio' : 'limpios'} {s.n < 3 ? '(mín. 3)' : ''}</p>
+                <p className="font-label text-label-sm text-light-on-surface-variant">{s.n} evaluados</p>
               </div>
             </div>
           ))}
-
-          {masResistente && masSensible && masResistente.franja.id !== masSensible.franja.id && (
-            <div className="grid grid-cols-1 gap-gutter-sm">
-              <div className="rounded-lg bg-warning-container/50 border border-warning/30 p-gutter-md font-body text-label-md">
-                <strong>Mayor resistencia:</strong> {masResistente.franja.nombre} ({fmt(masResistente.ratioRealU, 2)} U/15g real)
-              </div>
-              <div className="rounded-lg bg-light-secondary-container/50 border border-light-secondary/30 p-gutter-md font-body text-label-md">
-                <strong>Mayor sensibilidad:</strong> {masSensible.franja.nombre} ({fmt(masSensible.ratioRealU, 2)} U/15g real)
-              </div>
-            </div>
-          )}
         </div>
       );
     };
 
+    /* ---------- AppShell: Sincronización Central + Recordatorios 4h ---------- */
     const AppShell = ({ session }) => {
       const [tab, setTab] = useState('calculadora');
-      const [openPastMealInBitacora, setOpenPastMealInBitacora] = useState(false);
       const [perfil, setPerfil] = useState(null);
       const [franjas, setFranjas] = useState([]);
-      const [bitacora, setBitacora] = useState([]);
-      const [injections, setInjections] = useState([]);
+      const [records, setRecords] = useState([]);
       const [nowMs, setNowMs] = useState(() => Date.now());
       const [loading, setLoading] = useState(true);
       const [toast, setToast] = useState(null);
       const [activeTermKey, setActiveTermKey] = useState(null);
+      const [editingRecord, setEditingRecord] = useState(null);
+      const [check4hRecord, setCheck4hRecord] = useState(null);
+      const [dueReminderRecord, setDueReminderRecord] = useState(null);
+      const timersRef = useRef(new Map());
       const uid = session?.user?.id;
 
-      const showToast = useCallback((msg, kind = 'success') => { setToast({ msg, kind }); setTimeout(() => setToast(null), 3200); }, []);
+      const showToast = useCallback((msg, kind = 'success') => { setToast({ msg, kind }); setTimeout(() => setToast(null), 3400); }, []);
 
       useEffect(() => {
         window.__openTermModal = (key) => setActiveTermKey(key);
@@ -1807,34 +2465,102 @@
       const loadAll = useCallback(async () => {
         setLoading(true);
         try {
-          const [p, f, b, injs] = await Promise.all([DB.getPerfil(uid), DB.getFranjas(uid), DB.getBitacora(uid), DB.getInjections(uid)]);
-          setPerfil(p); setFranjas(f); setBitacora(b); setInjections(injs); setNowMs(Date.now());
+          const [p, f, recs] = await Promise.all([DB.getPerfil(uid), DB.getFranjas(uid), DB.getRecords(uid)]);
+          setPerfil(p); setFranjas(f); setRecords(recs); setNowMs(Date.now());
         } finally { setLoading(false); }
       }, [uid]);
 
       useEffect(() => { loadAll(); }, [loadAll]);
 
-      const iobState = useMemo(() => calculateTotalIOB(injections, nowMs), [injections, nowMs]);
-      const activityState = useMemo(() => calculateTotalInsulinActivity(injections, nowMs), [injections, nowMs]);
+      // Programación de notificaciones locales a las 4h desde injectionTimestamp (sin disparar atrasadas)
+      useEffect(() => {
+        timersRef.current.forEach((tid) => clearTimeout(tid));
+        timersRef.current.clear();
 
-      const onSaveInjection = async (inj, opts = {}) => {
-        const saved = await DB.saveInjection(uid, inj);
-        setInjections((prev) => {
-          const idx = prev.findIndex((x) => x.id === saved.id);
-          const next = idx >= 0 ? prev.map((x) => (x.id === saved.id ? saved : x)) : [saved, ...prev];
+        if (!perfil || perfil.reminders_4h === false) return;
+        const notifiedIds = DB.getNotifiedIds();
+        const now = Date.now();
+
+        records.forEach((rec) => {
+          if (rec.glucosa_final != null) return;
+          if (notifiedIds.has(rec.id)) return;
+          const targetMs = Date.parse(rec.injectionTimestamp) + 4 * 3600 * 1000;
+          if (!Number.isFinite(targetMs)) return;
+          const delayMs = targetMs - now;
+
+          // Si ya pasó la hora del recordatorio al registrar, no disparar notificación atrasada automáticamente
+          if (delayMs <= 0) {
+            DB.markNotified(rec.id);
+            return;
+          }
+
+          if (delayMs <= 24 * 3600 * 1000) {
+            const tid = setTimeout(() => {
+              DB.markNotified(rec.id);
+              setDueReminderRecord(rec);
+              const msg = 'Recordatorio de glucemia: han transcurrido 4 horas desde tu último registro correspondiente. Puedes registrar tu glucemia para completar el seguimiento.';
+              if ('Notification' in window && Notification.permission === 'granted') {
+                try {
+                  const n = new Notification('DBTcoaching · Recordatorio 4h', { body: msg, tag: `dbt-4h-${rec.id}` });
+                  n.onclick = () => {
+                    window.focus();
+                    setCheck4hRecord(rec);
+                    setDueReminderRecord(null);
+                    n.close();
+                  };
+                } catch (e) { console.warn('Notification error:', e); }
+              }
+            }, delayMs);
+            timersRef.current.set(rec.id, tid);
+          }
+        });
+
+        return () => {
+          timersRef.current.forEach((tid) => clearTimeout(tid));
+          timersRef.current.clear();
+        };
+      }, [records, perfil]);
+
+      const onToggleReminders4h = async (enabled) => {
+        if (enabled && 'Notification' in window && Notification.permission === 'default') {
+          try { await Notification.requestPermission(); } catch (e) { console.warn(e); }
+        }
+        const np = { ...perfil, reminders_4h: enabled };
+        setPerfil(np);
+        await DB.savePerfil(uid, np);
+        showToast(enabled ? 'Recordatorio de glucemia a las 4 horas activado' : 'Recordatorio desactivado');
+      };
+
+      // Solo las dosis confirmadas (> 0 U) alimentan el motor de IOB
+      const administeredInjections = useMemo(() =>
+        records
+          .filter((r) => (Number(r.insulina_administrada) || 0) > 0)
+          .map((r) => ({ ...r, dose: Number(r.insulina_administrada) })),
+        [records]
+      );
+
+      const iobState = useMemo(() => calculateTotalIOB(administeredInjections, nowMs), [administeredInjections, nowMs]);
+      const activityState = useMemo(() => calculateTotalInsulinActivity(administeredInjections, nowMs), [administeredInjections, nowMs]);
+
+      const onSaveRecord = async (rec) => {
+        const saved = await DB.saveRecord(uid, rec);
+        setRecords((prev) => {
+          const exists = prev.some((x) => x.id === saved.id);
+          const next = exists ? prev.map((x) => (x.id === saved.id ? saved : x)) : [saved, ...prev];
           return next.sort((a, b) => Date.parse(b.injectionTimestamp) - Date.parse(a.injectionTimestamp));
         });
         setNowMs(Date.now());
-        if (!opts.silent) showToast('Inyección guardada');
+        if (rec.id) showToast('Registro actualizado en todos los módulos');
         return saved;
       };
 
-      const onDeleteInjection = async (id) => {
-        if (!confirm('¿Eliminar esta inyección?')) return;
-        await DB.deleteInjection(uid, id);
-        setInjections((prev) => prev.filter((x) => x.id !== id));
+      const onDeleteRecord = async (id) => {
+        if (!confirm('¿Eliminar este registro de la bitácora e IOB?')) return;
+        await DB.deleteRecord(uid, id);
+        setRecords((prev) => prev.filter((x) => x.id !== id));
+        if (dueReminderRecord?.id === id) setDueReminderRecord(null);
         setNowMs(Date.now());
-        showToast('Inyección eliminada');
+        showToast('Registro eliminado');
       };
 
       if (loading) return <div className="min-h-screen flex items-center justify-center">Cargando DBTcoaching…</div>;
@@ -1842,39 +2568,85 @@
       return (
         <div className="min-h-screen max-w-md mx-auto flex flex-col pb-24">
           <InstallBanner demoMode={window.__App.DEMO_MODE} onLogout={async () => { await DB.signOut(); location.reload(); }} user={session?.user} />
+
+          {/* Aviso interactivo cuando vence un recordatorio de 4 horas */}
+          {dueReminderRecord && (
+            <div className="mx-page-margin mt-gutter-sm rounded-lg bg-light-secondary text-white p-gutter-md flex flex-col gap-gutter-sm shadow-md fade-up">
+              <p className="font-body text-label-md">
+                Recordatorio de glucemia: han transcurrido 4 horas desde tu último registro correspondiente. Puedes registrar tu glucemia para completar el seguimiento.
+              </p>
+              <div className="flex gap-gutter-sm">
+                <button type="button" onClick={() => { setCheck4hRecord(dueReminderRecord); setDueReminderRecord(null); }}
+                  className="flex-1 py-gutter-xs px-gutter-md rounded-md bg-white text-light-primary font-label text-label-md">
+                  Registrar glucemia ahora
+                </button>
+                <button type="button" onClick={() => setDueReminderRecord(null)}
+                  className="px-gutter-md py-gutter-xs rounded-md bg-black/20 text-white font-label text-label-md">
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex-1">
             {tab === 'calculadora' && (
               <Calculadora
                 perfil={perfil}
                 franjas={franjas}
+                records={records}
                 iobState={iobState}
-                nowMs={nowMs}
-                onSaveLog={async (r, o={}) => { const s = await DB.saveBitacora(uid, r); setBitacora((p) => [s, ...p.filter(x=>x.id!==s.id)]); if(!o.silent) showToast('Guardado'); }}
-                onSaveInjection={onSaveInjection}
+                onSaveRecord={onSaveRecord}
                 onChangeUnidad={async (m) => { const np = { ...perfil, unidad_cho: m }; setPerfil(np); await DB.savePerfil(uid, np); }}
                 onGoToIob={() => setTab('iob')}
-                onGoToPastMeal={() => { setOpenPastMealInBitacora(true); setTab('bitacora'); }}
               />
             )}
-            {tab === 'iob' && <InsulinaActivaScreen injections={injections} iobState={iobState} activityState={activityState} nowMs={nowMs} onSaveInjection={onSaveInjection} onDeleteInjection={onDeleteInjection} />}
-            {tab === 'franjas' && <Franjas franjas={franjas} onSaveFranja={async (f) => { const s = await DB.saveFranja(uid, f); setFranjas((p) => p.map((x) => x.id === s.id ? s : x)); showToast('Franja guardada'); }} />}
-            {tab === 'bitacora' && (
-              <Bitacora
+            {tab === 'iob' && (
+              <InsulinaActivaScreen
+                injections={administeredInjections}
+                iobState={iobState}
+                activityState={activityState}
+                nowMs={nowMs}
+                onEditRecord={(rec) => setEditingRecord(rec)}
+                onDeleteRecord={onDeleteRecord}
+              />
+            )}
+            {tab === 'franjas' && (
+              <Franjas
                 perfil={perfil}
                 franjas={franjas}
-                bitacora={bitacora}
-                initialOpenNew={openPastMealInBitacora}
-                onConsumedOpenNew={() => setOpenPastMealInBitacora(false)}
-                onSaveLog={async (r) => { const s = await DB.saveBitacora(uid, r); setBitacora((p) => [s, ...p.filter(x=>x.id!==s.id)]); showToast('Comida guardada en Bitácora'); }}
-                onDeleteLog={async (id) => { if (!confirm('¿Eliminar este registro?')) return; await DB.deleteBitacora(uid, id); setBitacora((p) => p.filter((x) => x.id !== id)); showToast('Registro eliminado'); }}
+                onSaveFranja={async (f) => { const s = await DB.saveFranja(uid, f); setFranjas((p) => p.map((x) => x.id === s.id ? s : x)); showToast('Franja guardada'); }}
+                onToggleReminders4h={onToggleReminders4h}
               />
             )}
-            {tab === 'mapa' && <Mapa franjas={franjas} bitacora={bitacora} />}
+            {tab === 'bitacora' && (
+              <Bitacora
+                records={records}
+                nowMs={nowMs}
+                onEditRecord={(rec) => setEditingRecord(rec)}
+                onOpenCheck4h={(rec) => setCheck4hRecord(rec)}
+                onDeleteRecord={onDeleteRecord}
+              />
+            )}
+            {tab === 'mapa' && <Mapa franjas={franjas} records={records} />}
           </div>
-          <footer className="px-page-margin py-gutter-md text-center font-label text-label-md text-light-on-surface-variant">🩺 DBTcoaching es educativo. No sustituye el criterio de tu médico.</footer>
+
+          <footer className="px-page-margin py-gutter-md text-center font-label text-label-md text-light-on-surface-variant">
+            🩺 DBTcoaching es educativo. No sustituye el criterio de tu médico.
+          </footer>
+
           <BottomNav current={tab} onNavigate={setTab} activeIobCount={iobState.activeCount} />
           <TermModal termKey={activeTermKey} onClose={() => setActiveTermKey(null)} />
-          {toast && <div className="fixed bottom-24 inset-x-0 z-40 mx-auto max-w-md px-page-margin"><div className={cn('rounded-md px-gutter-md py-gutter-sm font-label text-label-md shadow-lg', toast.kind === 'error' ? 'bg-light-error-container text-light-on-error-container' : 'bg-light-secondary-container text-light-on-secondary-container')}>{toast.msg}</div></div>}
+          <RecordEditModal record={editingRecord} franjas={franjas} onClose={() => setEditingRecord(null)} onSave={onSaveRecord} />
+          <Check4hModal record={check4hRecord} franjas={franjas} onClose={() => setCheck4hRecord(null)} onSave={onSaveRecord} />
+
+          {toast && (
+            <div className="fixed bottom-24 inset-x-0 z-40 mx-auto max-w-md px-page-margin">
+              <div className={cn('rounded-md px-gutter-md py-gutter-sm font-label text-label-md shadow-lg',
+                toast.kind === 'error' ? 'bg-light-error-container text-light-on-error-container' : 'bg-light-secondary-container text-light-on-secondary-container')}>
+                {toast.msg}
+              </div>
+            </div>
+          )}
         </div>
       );
     };
@@ -1889,7 +2661,7 @@
     };
 
     ReactDOM.createRoot(document.getElementById('root')).render(<App />);
-    console.log('[DBTcoaching] Pruebas unitarias IOB:', runIOBUnitTests().filter((r) => r.pass).length + '/17 pasaron');
+    console.log('[DBTcoaching] Pruebas unitarias IOB (ultrarrápida 240 min):', runIOBUnitTests().filter((r) => r.pass).length + '/17 pasaron');
   </script>
 </body>
 </html>
