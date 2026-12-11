@@ -92,18 +92,6 @@
   <!-- ====================== MÓDULO 1: MOTOR MATEMÁTICO DETERMINISTA IOB ====================== -->
   <script>
     (function () {
-      /**
-       * Motor determinista de Insulina Activa (IOB) y Actividad Farmacodinámica.
-       * Modelo exponencial generalizado inspirado en OpenAPS con retraso explícito de inicio (O)
-       * y sin singularidad cuando el pico (P) está en la mitad del intervalo [O, T].
-       *
-       * PERFILES EXPERIMENTALES:
-       * - Insulina ultrarrápida: Inicio 10 min, Pico 90 min, Duración 240 min (4 horas).
-       * - Insulina rápida/regular: Inicio 30 min, Pico 150 min, Duración 300 min (5 horas).
-       *
-       * NOTA: La duración de 240 min es un parámetro del modelo experimental, NO una garantía
-       * de que el efecto fisiológico de la insulina haya terminado.
-       */
       const CURVE_VERSION = '1.1.0-edu-exp-240';
 
       const INSULIN_PROFILES = Object.freeze({
@@ -141,7 +129,6 @@
         return { valid: true, O, P, T };
       }
 
-      // Tiempo transcurrido exclusivamente desde injectionTimestamp en milisegundos
       function calculateElapsedMinutes(injectionTimestamp, nowMs = Date.now()) {
         if (!injectionTimestamp) return NaN;
         const injMs = typeof injectionTimestamp === 'number' ? injectionTimestamp : Date.parse(String(injectionTimestamp));
@@ -229,7 +216,6 @@
 
       function resolveProfileForInjection(injection) {
         const base = getInsulinProfile(injection.insulinType);
-        // Asegura que ultrarrápida utilice la duración actualizada de 240 min en el motor
         if (base.type === 'ultrarrapida') {
           return {
             type: 'ultrarrapida',
@@ -368,19 +354,6 @@
         return { points, injections: validInjs };
       }
 
-      /**
-       * ARQUITECTURA DOCUMENTADA: Evaluación de Corrección en presencia de IOB
-       * Referencia clínica (Walsh / OpenAPS / Loop / calculadoras de bolo validadas):
-       * - En sistemas clínicamente validados, NO se descuenta ciegamente toda la IOB total de una corrección,
-       *   ya que la fracción de IOB destinada a cubrir carbohidratos ingeridos previamente (meal IOB)
-       *   es necesaria para metabolizar dichos carbohidratos.
-       * - Solo la insulina residual atribuible a correcciones previas o exceso sobre la cobertura de CHO
-       *   (net/correction IOB) se considera en el ajuste de corrección, incorporando además el impacto de CHO
-       *   pendiente de absorción (COB) y tendencia glucémica.
-       * - ESTADO ACTUAL: Recomendaciones automáticas de descuento de dosis DESHABILITADAS hasta completar
-       *   validación clínica para usuarios MDI. Se expone la corrección teórica pura, la IOB acumulada
-       *   y la advertencia de posible superposición / apilamiento (stacking).
-       */
       function evaluateCorrectionWithIOB({ currentBg, targetBg, isf, totalIOB, autoDiscountEnabled = false }) {
         const g = Number(currentBg) || 0;
         const t = Number(targetBg) || 100;
@@ -389,11 +362,7 @@
         const theoreticalCorrection = Math.max(0, (g - t) / sens);
         const hasActiveIOB = iob > 0.004;
         const hasStackingRisk = hasActiveIOB && theoreticalCorrection > 0;
-
-        // Hook preparado para futura integración validada (actualmente deshabilitado por seguridad)
-        const adjustedCorrection = autoDiscountEnabled
-          ? Math.max(0, theoreticalCorrection - iob)
-          : theoreticalCorrection;
+        const adjustedCorrection = autoDiscountEnabled ? Math.max(0, theoreticalCorrection - iob) : theoreticalCorrection;
 
         return {
           theoreticalCorrection,
@@ -420,14 +389,14 @@
       function runIOBUnitTests() {
         const tests = [];
         const check = (num, desc, pass) => tests.push({ num, desc, pass: Boolean(pass) });
-        const ultra = getInsulinProfile('ultrarrapida'); // O=10, P=90, T=240
+        const ultra = getInsulinProfile('ultrarrapida');
         const now = Date.UTC(2026, 11, 9, 12, 0, 0);
         const makeInj = (dose, minsAgo, prof = ultra, id = 't1') => ({
           id, dose, injectionTimestamp: new Date(now - minsAgo * 60000).toISOString(),
           insulinType: prof.type, onsetMinutes: prof.onsetMinutes, peakMinutes: prof.peakMinutes, diaMinutes: prof.diaMinutes, curveVersion: prof.curveVersion
         });
 
-        check(1, 'Ultrarrápida configurada a 240 min e IOB inicial = dosis', ultra.diaMinutes === 240 && Math.abs(calculateSingleInjectionIOB(makeInj(6, 0), now).iob - 6) < 1e-12);
+        check(1, 'Ultrarrápida 240 min e IOB inicial = dosis', ultra.diaMinutes === 240 && Math.abs(calculateSingleInjectionIOB(makeInj(6, 0), now).iob - 6) < 1e-12);
         check(2, 'IOB constante en retraso inicio (10 min)', calculateSingleInjectionIOB(makeInj(6, 5), now).iob === 6 && calculateSingleInjectionIOB(makeInj(6, 9.99), now).iob === 6);
         const s3 = [10, 45, 90, 140, 190, 240].map((m) => calculateSingleInjectionIOB(makeInj(6, m), now).iob);
         check(3, 'IOB monótona decreciente hasta 240 min', s3.every((v, i) => i === 0 || v < s3[i - 1]));
@@ -472,13 +441,14 @@
     })();
   </script>
 
-  <!-- ====================== MÓDULO 2: CONFIG + DEFINICIONES + STORE UNIFICADO ====================== -->
+  <!-- ====================== MÓDULO 2: CONFIG + DEFINICIONES + CONEXIÓN SUPABASE ====================== -->
   <script type="text/jsx">
-    const SUPABASE_URL  = '';
-    const SUPABASE_ANON = '';
+    // PEGA AQUÍ TU PUBLISHABLE KEY DE SUPABASE (Project Settings -> API Keys)
+    const SUPABASE_URL  = 'https://cjtnokgwjiomslwxuews.supabase.co';
+    const SUPABASE_ANON = 'PEGA_AQUI_TU_PUBLISHABLE_KEY';
     const DEFAULT_GEMINI_API_KEY = '';
 
-    const DEMO_MODE = !SUPABASE_URL || !SUPABASE_ANON;
+    const DEMO_MODE = !SUPABASE_URL || !SUPABASE_ANON || SUPABASE_ANON === 'PEGA_AQUI_TU_PUBLISHABLE_KEY';
     let sbClient = null;
     if (!DEMO_MODE) {
       try { sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON); } catch (e) { console.error(e); }
@@ -610,14 +580,12 @@
       return diff > 30 ? 'falto' : 'sobo';
     };
 
-    /* ---------- Fuente Única de Datos Unificada (con migración no destructiva) ---------- */
+    /* ---------- Fuente Única de Datos Unificada (Supabase Nube + Respaldo Local Demo) ---------- */
     const DB = (() => {
       const LS = {
         perfiles:      'dbtcoaching.perfiles',
         franjas:       'dbtcoaching.franjas',
-        records:       'dbtcoaching.records',       // Fuente única unificada
-        legacyBitacora:'dbtcoaching.bitacora',
-        legacyInjs:    'dbtcoaching.injections',
+        records:       'dbtcoaching.records',
         notified4h:    'dbtcoaching.notified_4h',
         session:       'dbtcoaching.session'
       };
@@ -632,6 +600,75 @@
         { nombre: 'Noche',     hora_inicio:'20:00', hora_fin:'23:59', isf:20, u_por_inter:2.66, icono:'nights_stay', posicion:4 }
       ];
 
+      const rowToRecord = (r) => ({
+        id: r.id,
+        user_id: r.user_id,
+        createdAt: r.created_at,
+        injectionTimestamp: r.injection_timestamp,
+        category: r.category || inferCategory(r.cho_gramos, r.insulina_administrada),
+        franja_id: r.franja_id || null,
+        franja_nombre: r.franja_nombre || '',
+        glucosa_inicial: r.glucosa_inicial != null ? Number(r.glucosa_inicial) : null,
+        objetivo_glucosa: Number(r.objetivo_glucosa ?? 100),
+        cho_gramos: Number(r.cho_gramos) || 0,
+        intercambios: Number(r.intercambios) || 0,
+        unidad_cho: r.unidad_cho || 'intercambios',
+        insulina_sugerida: Number(r.insulina_sugerida) || 0,
+        insulina_administrada: Number(r.insulina_administrada) || 0,
+        insulinType: r.insulin_type || 'ultrarrapida',
+        onsetMinutes: Number(r.onset_minutes) || 10,
+        peakMinutes: Number(r.peak_minutes) || 90,
+        diaMinutes: Number(r.dia_minutes) || 240,
+        curveVersion: r.curve_version || '1.1.0-edu-exp-240',
+        factores: Array.isArray(r.factores) ? r.factores : [],
+        otroFactor: r.otro_factor || '',
+        notas: r.notas || '',
+        historicalIOB: Number(r.historical_iob) || 0,
+        glucosa_final: r.glucosa_final != null ? Number(r.glucosa_final) : null,
+        fecha_medicion_4h: r.fecha_medicion_4h || null,
+        notas_4h: r.notas_4h || '',
+        ajuste_insulina: r.ajuste_insulina != null ? Number(r.ajuste_insulina) : null,
+        ratio_real: r.ratio_real != null ? Number(r.ratio_real) : null,
+        estado: r.estado || 'pendiente',
+        reminder_4h_at: r.reminder_4h_at || null
+      });
+
+      const recordToRow = (uid, rec) => {
+        const injTs = rec.injectionTimestamp || new Date().toISOString();
+        const cat = inferCategory(rec.cho_gramos, rec.insulina_administrada);
+        return {
+          ...(rec.id ? { id: rec.id } : {}),
+          user_id: uid,
+          injection_timestamp: injTs,
+          category: cat,
+          franja_id: rec.franja_id || null,
+          franja_nombre: rec.franja_nombre || '',
+          glucosa_inicial: rec.glucosa_inicial != null && rec.glucosa_inicial !== '' ? Number(rec.glucosa_inicial) : null,
+          objetivo_glucosa: Number(rec.objetivo_glucosa ?? 100),
+          cho_gramos: Number(rec.cho_gramos) || 0,
+          intercambios: Number(rec.intercambios) || 0,
+          unidad_cho: rec.unidad_cho || 'intercambios',
+          insulina_sugerida: Number(rec.insulina_sugerida) || 0,
+          insulina_administrada: Number(rec.insulina_administrada) || 0,
+          insulin_type: rec.insulinType || 'ultrarrapida',
+          onset_minutes: Number(rec.onsetMinutes) || 10,
+          peak_minutes: Number(rec.peakMinutes) || 90,
+          dia_minutes: Number(rec.diaMinutes) || 240,
+          curve_version: rec.curveVersion || '1.1.0-edu-exp-240',
+          factores: Array.isArray(rec.factores) ? rec.factores : [],
+          otro_factor: rec.otroFactor || '',
+          notas: rec.notas || '',
+          historical_iob: Number(rec.historicalIOB) || 0,
+          glucosa_final: rec.glucosa_final != null && rec.glucosa_final !== '' ? Number(rec.glucosa_final) : null,
+          fecha_medicion_4h: rec.fecha_medicion_4h || null,
+          notas_4h: rec.notas_4h || '',
+          ajuste_insulina: rec.ajuste_insulina != null ? Number(rec.ajuste_insulina) : null,
+          ratio_real: rec.ratio_real != null ? Number(rec.ratio_real) : null,
+          estado: rec.estado || 'pendiente',
+          reminder_4h_at: new Date(Date.parse(injTs) + 4 * 3600 * 1000).toISOString()
+        };
+      };
+
       const demoSeed = (uid) => {
         if (!read(LS.franjas).some((f) => f.user_id === uid)) {
           write(LS.franjas, [...read(LS.franjas), ...FRANJAS_DEFAULT.map((f) => ({ id: crypto.randomUUID(), user_id: uid, ...f }))]);
@@ -639,103 +676,6 @@
         if (!read(LS.perfiles).some((p) => p.user_id === uid)) {
           write(LS.perfiles, [...read(LS.perfiles), { user_id: uid, unidad_cho:'intercambios', dia_horas:4.0, objetivo_glucosa:100, reminders_4h: true }]);
         }
-      };
-
-      // Migración automática no destructiva de registros previos al modelo unificado
-      const migrateLegacyRecords = (uid) => {
-        const current = read(LS.records);
-        const legBit = read(LS.legacyBitacora).filter((b) => b.user_id === uid);
-        const legInj = read(LS.legacyInjs).filter((x) => x.user_id === uid);
-        if (legBit.length === 0 && legInj.length === 0) return current;
-
-        let merged = [...current];
-        const existingIds = new Set(merged.map((r) => r.id));
-
-        for (const b of legBit) {
-          if (existingIds.has(b.id)) continue;
-          const ts = b.fecha_hora || new Date().toISOString();
-          const ins = Number(b.insulina) || 0;
-          const cho = Number(b.cho_gramos) || 0;
-          merged.push({
-            id: b.id,
-            user_id: uid,
-            createdAt: b.createdAt || ts,
-            injectionTimestamp: ts,
-            category: inferCategory(cho, ins),
-            franja_id: b.franja_id || null,
-            franja_nombre: b.franja_nombre || '',
-            glucosa_inicial: b.glucosa_inicial ?? null,
-            objetivo_glucosa: 100,
-            cho_gramos: cho,
-            intercambios: Number(b.intercambios) || (cho / 15),
-            insulina_sugerida: ins,
-            insulina_administrada: ins,
-            insulinType: 'ultrarrapida',
-            onsetMinutes: 10,
-            peakMinutes: 90,
-            diaMinutes: 240,
-            curveVersion: window.IOBEngine.CURVE_VERSION,
-            factores: Array.isArray(b.etiquetas) ? b.etiquetas : [],
-            otroFactor: '',
-            notas: '',
-            historicalIOB: 0,
-            glucosa_final: b.glucosa_final ?? null,
-            fecha_medicion_4h: null,
-            notas_4h: '',
-            ajuste_insulina: b.ajuste_insulina ?? null,
-            ratio_real: b.ratio_real ?? null,
-            estado: b.estado || (ins > 0 && cho === 0 ? 'informativo' : 'pendiente'),
-            reminder_4h_at: new Date(Date.parse(ts) + 4 * 3600 * 1000).toISOString()
-          });
-          existingIds.add(b.id);
-        }
-
-        for (const inj of legInj) {
-          if (existingIds.has(inj.id)) continue;
-          // Evitar duplicar si ya se migró junto con una comida a la misma hora y dosis
-          const nearSame = merged.some((m) =>
-            m.user_id === uid &&
-            Math.abs(Number(m.insulina_administrada) - Number(inj.dose)) < 0.01 &&
-            Math.abs(Date.parse(m.injectionTimestamp) - Date.parse(inj.injectionTimestamp)) < 15000
-          );
-          if (nearSame) continue;
-          const ts = inj.injectionTimestamp || new Date().toISOString();
-          merged.push({
-            id: inj.id,
-            user_id: uid,
-            createdAt: inj.createdAt || ts,
-            injectionTimestamp: ts,
-            category: 'solo_correccion',
-            franja_id: null,
-            franja_nombre: '',
-            glucosa_inicial: null,
-            objetivo_glucosa: 100,
-            cho_gramos: 0,
-            intercambios: 0,
-            insulina_sugerida: Number(inj.dose) || 0,
-            insulina_administrada: Number(inj.dose) || 0,
-            insulinType: inj.insulinType || 'ultrarrapida',
-            onsetMinutes: inj.insulinType === 'rapida' ? 30 : 10,
-            peakMinutes: inj.insulinType === 'rapida' ? 150 : 90,
-            diaMinutes: inj.insulinType === 'rapida' ? 300 : 240,
-            curveVersion: window.IOBEngine.CURVE_VERSION,
-            factores: [],
-            otroFactor: '',
-            notas: '',
-            historicalIOB: 0,
-            glucosa_final: null,
-            fecha_medicion_4h: null,
-            notas_4h: '',
-            ajuste_insulina: null,
-            ratio_real: null,
-            estado: 'pendiente',
-            reminder_4h_at: new Date(Date.parse(ts) + 4 * 3600 * 1000).toISOString()
-          });
-          existingIds.add(inj.id);
-        }
-
-        write(LS.records, merged);
-        return merged;
       };
 
       return {
@@ -764,7 +704,7 @@
           }
           const { data, error } = await sbClient.auth.signUp({ email, password, options: { data: { nombre } } });
           if (error) throw error;
-          if (!data.session) throw new Error('Revisa tu correo para confirmar la cuenta.');
+          if (!data.session) throw new Error('Revisa tu correo para confirmar la cuenta o desactiva "Confirm email" en Supabase.');
           return { user: data.user };
         },
         async signIn({ email, password }) {
@@ -781,6 +721,11 @@
           if (error) throw error;
           return { user: data.user };
         },
+        async recoverPassword(email) {
+          if (DEMO_MODE) throw new Error('En modo demo no se envían correos. Conecta Supabase para activar recuperación.');
+          const { error } = await sbClient.auth.resetPasswordForEmail(email);
+          if (error) throw error;
+        },
         async signOut() {
           if (DEMO_MODE) { localStorage.removeItem(LS.session); return; }
           await sbClient.auth.signOut();
@@ -791,11 +736,15 @@
             return read(LS.perfiles).find((x) => x.user_id === uid) || { user_id: uid, unidad_cho:'intercambios', dia_horas:4.0, objetivo_glucosa:100, reminders_4h: true, nombre:'' };
           }
           const { data } = await sbClient.from('perfiles').select('*').eq('user_id', uid).maybeSingle();
-          return data || { user_id: uid, unidad_cho:'intercambios', dia_horas:4.0, objetivo_glucosa:100, reminders_4h: true, nombre:'' };
+          if (data) return data;
+          const fallback = { user_id: uid, unidad_cho:'intercambios', dia_horas:4.0, objetivo_glucosa:100, reminders_4h: true, nombre:'' };
+          await sbClient.from('perfiles').upsert(fallback);
+          return fallback;
         },
         async savePerfil(uid, perfil) {
           if (DEMO_MODE) { write(LS.perfiles, [...read(LS.perfiles).filter((p) => p.user_id !== uid), { ...perfil, user_id: uid }]); return; }
-          await sbClient.from('perfiles').upsert({ ...perfil, user_id: uid });
+          const { error } = await sbClient.from('perfiles').upsert({ ...perfil, user_id: uid, updated_at: new Date().toISOString() });
+          if (error) throw error;
         },
         async getFranjas(uid) {
           if (DEMO_MODE) {
@@ -804,7 +753,10 @@
           }
           const { data, error } = await sbClient.from('franjas').select('*').eq('user_id', uid).order('posicion');
           if (error) throw error;
-          return data || [];
+          if (data && data.length > 0) return data;
+          const seeded = FRANJAS_DEFAULT.map((f) => ({ ...f, user_id: uid }));
+          const { data: inserted } = await sbClient.from('franjas').insert(seeded).select().order('posicion');
+          return inserted || [];
         },
         async saveFranja(uid, franja) {
           if (DEMO_MODE) {
@@ -814,73 +766,76 @@
             write(LS.franjas, all); return franja;
           }
           const payload = { ...franja, user_id: uid };
-          const { data } = franja.id ? await sbClient.from('franjas').upsert(payload).select().single() : await sbClient.from('franjas').insert(payload).select().single();
+          const { data, error } = franja.id
+            ? await sbClient.from('franjas').upsert(payload).select().single()
+            : await sbClient.from('franjas').insert(payload).select().single();
+          if (error) throw error;
           return data;
         },
         async getRecords(uid) {
-          const all = migrateLegacyRecords(uid);
-          return all
-            .filter((r) => r.user_id === uid)
-            .sort((a, b) => Date.parse(b.injectionTimestamp) - Date.parse(a.injectionTimestamp));
+          if (DEMO_MODE) {
+            return read(LS.records)
+              .filter((r) => r.user_id === uid)
+              .sort((a, b) => Date.parse(b.injectionTimestamp) - Date.parse(a.injectionTimestamp));
+          }
+          const { data, error } = await sbClient
+            .from('records')
+            .select('*')
+            .eq('user_id', uid)
+            .order('injection_timestamp', { ascending: false });
+          if (error) throw error;
+          return (data || []).map(rowToRecord);
         },
         async saveRecord(uid, rec) {
-          const all = read(LS.records);
           const nowIso = new Date().toISOString();
           const injTs = rec.injectionTimestamp || nowIso;
-          const reminderAt = new Date(Date.parse(injTs) + 4 * 3600 * 1000).toISOString();
           const cat = inferCategory(rec.cho_gramos, rec.insulina_administrada);
 
-          if (!rec.id) {
-            // Prevención de duplicados exactos en menos de 10s
-            const dup = all.find((x) =>
-              x.user_id === uid &&
-              x.category === cat &&
-              Math.abs(Number(x.insulina_administrada) - Number(rec.insulina_administrada || 0)) < 1e-6 &&
-              Math.abs(Number(x.cho_gramos) - Number(rec.cho_gramos || 0)) < 1e-6 &&
-              Math.abs(Date.parse(x.injectionTimestamp) - Date.parse(injTs)) < 10000
-            );
-            if (dup) throw new Error('Este registro ya fue guardado hace unos segundos.');
-
-            const created = {
-              ...rec,
-              id: crypto.randomUUID(),
-              user_id: uid,
-              createdAt: nowIso,
-              injectionTimestamp: injTs,
-              category: cat,
-              reminder_4h_at: reminderAt
-            };
-            all.unshift(created);
-            write(LS.records, all);
-            return created;
-          } else {
-            const idx = all.findIndex((x) => x.id === rec.id);
-            const prev = idx >= 0 ? all[idx] : {};
-            const timeChanged = prev.injectionTimestamp !== injTs;
-            const updated = {
-              ...prev,
-              ...rec,
-              user_id: uid,
-              createdAt: prev.createdAt || nowIso,
-              injectionTimestamp: injTs,
-              category: cat,
-              reminder_4h_at: reminderAt
-            };
-            if (idx >= 0) all[idx] = updated;
-            else all.unshift(updated);
-            write(LS.records, all);
-
-            // Si cambió la hora del registro, permitir reprogramar recordatorio
-            if (timeChanged) {
-              const notified = read(LS.notified4h).filter((id) => id !== rec.id);
-              write(LS.notified4h, notified);
+          if (DEMO_MODE) {
+            const all = read(LS.records);
+            const reminderAt = new Date(Date.parse(injTs) + 4 * 3600 * 1000).toISOString();
+            if (!rec.id) {
+              const created = { ...rec, id: crypto.randomUUID(), user_id: uid, createdAt: nowIso, injectionTimestamp: injTs, category: cat, reminder_4h_at: reminderAt };
+              all.unshift(created);
+              write(LS.records, all);
+              return created;
+            } else {
+              const idx = all.findIndex((x) => x.id === rec.id);
+              const prev = idx >= 0 ? all[idx] : {};
+              const updated = { ...prev, ...rec, user_id: uid, createdAt: prev.createdAt || nowIso, injectionTimestamp: injTs, category: cat, reminder_4h_at: reminderAt };
+              if (idx >= 0) all[idx] = updated; else all.unshift(updated);
+              write(LS.records, all);
+              if (prev.injectionTimestamp !== injTs) write(LS.notified4h, read(LS.notified4h).filter((id) => id !== rec.id));
+              return updated;
             }
-            return updated;
+          }
+
+          const payload = recordToRow(uid, rec);
+          if (!rec.id) {
+            const { data, error } = await sbClient.from('records').insert(payload).select().single();
+            if (error) throw error;
+            return rowToRecord(data);
+          } else {
+            const { data, error } = await sbClient
+              .from('records')
+              .update(payload)
+              .eq('id', rec.id)
+              .eq('user_id', uid)
+              .select()
+              .single();
+            if (error) throw error;
+            write(LS.notified4h, read(LS.notified4h).filter((id) => id !== rec.id));
+            return rowToRecord(data);
           }
         },
         async deleteRecord(uid, id) {
-          write(LS.records, read(LS.records).filter((r) => !(r.user_id === uid && r.id === id)));
           write(LS.notified4h, read(LS.notified4h).filter((nid) => nid !== id));
+          if (DEMO_MODE) {
+            write(LS.records, read(LS.records).filter((r) => !(r.user_id === uid && r.id === id)));
+            return;
+          }
+          const { error } = await sbClient.from('records').delete().eq('id', id).eq('user_id', uid);
+          if (error) throw error;
         },
         getNotifiedIds() {
           return new Set(read(LS.notified4h));
@@ -949,7 +904,6 @@
       );
     };
 
-    /* ---------- Etiquetas visuales de factores contextuales ---------- */
     const FactorBadges = ({ factores = [], otroFactor = '' }) => {
       const list = [...(factores || [])];
       if (otroFactor && otroFactor.trim()) list.push(`Otro: ${otroFactor.trim()}`);
@@ -966,7 +920,6 @@
       );
     };
 
-    /* ---------- Selector desplegable "Factores a considerar" + "Notas adicionales" ---------- */
     const ContextualFactorsSelector = ({ factores = [], otroFactor = '', notas = '', onChangeFactores, onChangeOtroFactor, onChangeNotas, defaultOpen = false }) => {
       const [open, setOpen] = useState(defaultOpen || factores.length > 0 || Boolean(otroFactor));
 
@@ -1041,7 +994,6 @@
       );
     };
 
-    /* ---------- Modal Unificado de Edición (usado por el lápiz en IOB y en Bitácora) ---------- */
     const RecordEditModal = ({ record, franjas, onClose, onSave }) => {
       if (!record) return null;
 
@@ -1084,7 +1036,6 @@
         const franja = window.__App.findFranja(franjas, timeStr);
         const gIni = glucosaIni !== '' ? parseFloat(glucosaIni) : null;
 
-        // Recalcular auditoría 4h si ya tenía glucosa final
         let ajuste = record.ajuste_insulina;
         let ratioReal = record.ratio_real;
         let estado = record.estado;
@@ -1202,7 +1153,6 @@
       );
     };
 
-    /* ---------- Modal de Registro de Glucemia a las 4 Horas (vinculado al registro original) ---------- */
     const Check4hModal = ({ record, franjas, onClose, onSave }) => {
       if (!record) return null;
 
@@ -1291,7 +1241,6 @@
       );
     };
 
-    /* ---------- Navegación Inferior y Banner ---------- */
     const NAV_ITEMS = [
       { id: 'calculadora', label: 'Calculadora', icon: 'calculate' },
       { id: 'iob',         label: 'IOB',         icon: 'vaccines' },
@@ -1346,11 +1295,15 @@
         <>
           <div className="bg-light-surface-container-low border-b border-light-outline-variant/60 px-page-margin py-gutter-sm flex items-center justify-between gap-gutter-sm">
             <div className="flex items-center gap-gutter-sm min-w-0">
-              <Icon name="download_for_offline" className="text-light-primary text-title-md shrink-0" />
+              <Icon name="cloud_done" className="text-light-primary text-title-md shrink-0" />
               <span className="font-label text-label-md text-light-on-surface truncate">
-                {standalone ? `Hola, ${user?.user_metadata?.nombre || user?.email || 'usuario'}` : 'Instalar DBTcoaching en tu celular'}
+                {standalone ? `Hola, ${user?.user_metadata?.nombre || user?.email || 'usuario'}` : (user?.user_metadata?.nombre || user?.email || 'DBTcoaching')}
               </span>
-              {demoMode && !standalone && <span className="hidden sm:inline-flex px-gutter-xs py-px rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">Demo</span>}
+              {demoMode ? (
+                <span className="px-gutter-xs py-px rounded-full bg-warning-container text-on-warning-container font-label text-label-sm shrink-0">Demo</span>
+              ) : (
+                <span className="px-gutter-xs py-px rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm shrink-0">Nube</span>
+              )}
             </div>
             <div className="flex items-center gap-gutter-xs shrink-0">
               {onLogout && <button type="button" onClick={onLogout} aria-label="Cerrar sesión" className="px-gutter-sm py-gutter-xs rounded-full text-light-on-surface-variant hover:bg-light-surface-container"><Icon name="logout" className="text-label-lg" /></button>}
@@ -1373,7 +1326,6 @@
       );
     };
 
-    /* ---------- Estimador IA por Foto (modelos gemini-3.5-flash-lite y gemini-4-neon) ---------- */
     const FoodPhotoModal = ({ open, onClose, onApplyCho }) => {
       const [apiKey, setApiKey] = useState(() => localStorage.getItem('dbtcoaching.gemini_key') || DEFAULT_GEMINI_API_KEY || '');
       const [showKeyConfig, setShowKeyConfig] = useState(() => !(localStorage.getItem('dbtcoaching.gemini_key') || DEFAULT_GEMINI_API_KEY));
@@ -1439,7 +1391,6 @@
             if (resp.ok) break;
             if (resp.status !== 404 && resp.status !== 400) break;
           }
-          // Descubrimiento automático de respaldo si el proyecto tiene otro alias activo
           if (resp && !resp.ok && resp.status === 404) {
             const listResp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
             if (listResp.ok) {
@@ -1550,11 +1501,13 @@
       const [password, setPassword] = useState('');
       const [nombre, setNombre] = useState('');
       const [accept, setAccept] = useState(false);
+      const [recover, setRecover] = useState(false);
       const [error, setError] = useState('');
+      const [info, setInfo] = useState('');
       const [loading, setLoading] = useState(false);
 
       const submit = async (e) => {
-        e.preventDefault(); setError('');
+        e.preventDefault(); setError(''); setInfo('');
         if (mode === 'register' && !accept) { setError('Debes aceptar el aviso educativo no médico.'); return; }
         if (password.length < 6) { setError('La contraseña debe tener al menos 6 caracteres.'); return; }
         setLoading(true);
@@ -1564,6 +1517,15 @@
           onAuthed();
         } catch (err) { setError(err.message || 'Error al iniciar sesión.'); }
         finally { setLoading(false); }
+      };
+
+      const doRecover = async (e) => {
+        e.preventDefault(); setError(''); setInfo('');
+        if (!email) { setError('Ingresa tu correo electrónico.'); return; }
+        try {
+          await window.__App.DB.recoverPassword(email);
+          setInfo('Revisa tu correo para restablecer tu contraseña.');
+        } catch (err) { setError(err.message); }
       };
 
       return (
@@ -1577,25 +1539,48 @@
           </header>
           <main className="flex-1 flex flex-col justify-center">
             <section className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-xl flex flex-col gap-gutter-lg">
-              <div className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded-md bg-light-surface-container-low">
-                <button type="button" onClick={() => setMode('login')} className={cn('py-gutter-sm rounded-sm font-label text-label-lg', mode === 'login' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant')}>Iniciar sesión</button>
-                <button type="button" onClick={() => setMode('register')} className={cn('py-gutter-sm rounded-sm font-label text-label-lg', mode === 'register' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant')}>Crear cuenta</button>
-              </div>
-              <form onSubmit={submit} className="flex flex-col gap-gutter-md">
-                {mode === 'register' && <input type="text" required value={nombre} onChange={(e)=>setNombre(e.target.value)} placeholder="Nombre completo" className="w-full rounded-md border border-light-outline-variant px-gutter-md py-gutter-md" />}
-                <input type="email" required value={email} onChange={(e)=>setEmail(e.target.value)} placeholder="Correo electrónico" className="w-full rounded-md border border-light-outline-variant px-gutter-md py-gutter-md" />
-                <input type="password" required value={password} onChange={(e)=>setPassword(e.target.value)} placeholder="Contraseña" className="w-full rounded-md border border-light-outline-variant px-gutter-md py-gutter-md" />
-                {mode === 'register' && (
-                  <label className="flex items-start gap-gutter-sm p-gutter-sm rounded-md bg-light-surface-container-low cursor-pointer">
-                    <input type="checkbox" checked={accept} onChange={(e)=>setAccept(e.target.checked)} required className="mt-1 h-4 w-4" />
-                    <span className="font-body text-label-md text-light-on-surface-variant">Acepto el aviso educativo no médico.</span>
-                  </label>
-                )}
-                {error && <div className="rounded-md bg-light-error-container/60 text-light-on-error-container font-label text-label-md px-gutter-md py-gutter-sm">{error}</div>}
-                <button type="submit" disabled={loading} className="w-full py-gutter-md rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">
-                  {mode === 'login' ? 'Ingresar a DBTcoaching' : 'Crear cuenta educativa'}
-                </button>
-              </form>
+              {!recover ? (
+                <>
+                  <div className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded-md bg-light-surface-container-low">
+                    <button type="button" onClick={() => setMode('login')} className={cn('py-gutter-sm rounded-sm font-label text-label-lg', mode === 'login' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant')}>Iniciar sesión</button>
+                    <button type="button" onClick={() => setMode('register')} className={cn('py-gutter-sm rounded-sm font-label text-label-lg', mode === 'register' ? 'bg-light-primary text-light-on-primary' : 'text-light-on-surface-variant')}>Crear cuenta</button>
+                  </div>
+                  <form onSubmit={submit} className="flex flex-col gap-gutter-md">
+                    {mode === 'register' && <input type="text" required value={nombre} onChange={(e)=>setNombre(e.target.value)} placeholder="Nombre completo" className="w-full rounded-md border border-light-outline-variant px-gutter-md py-gutter-md" />}
+                    <input type="email" required value={email} onChange={(e)=>setEmail(e.target.value)} placeholder="Correo electrónico" className="w-full rounded-md border border-light-outline-variant px-gutter-md py-gutter-md" />
+                    <input type="password" required value={password} onChange={(e)=>setPassword(e.target.value)} placeholder="Contraseña (mín. 6 caracteres)" className="w-full rounded-md border border-light-outline-variant px-gutter-md py-gutter-md" />
+                    {mode === 'login' && (
+                      <button type="button" onClick={() => setRecover(true)} className="no-tap self-end font-label text-label-sm text-light-primary hover:underline">¿Olvidaste tu contraseña?</button>
+                    )}
+                    {mode === 'register' && (
+                      <label className="flex items-start gap-gutter-sm p-gutter-sm rounded-md bg-light-surface-container-low cursor-pointer">
+                        <input type="checkbox" checked={accept} onChange={(e)=>setAccept(e.target.checked)} required className="mt-1 h-4 w-4" />
+                        <span className="font-body text-label-md text-light-on-surface-variant">Acepto el aviso educativo no médico.</span>
+                      </label>
+                    )}
+                    {error && <div className="rounded-md bg-light-error-container/60 text-light-on-error-container font-label text-label-md px-gutter-md py-gutter-sm">{error}</div>}
+                    <button type="submit" disabled={loading} className="w-full py-gutter-md rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">
+                      {loading ? 'Conectando…' : mode === 'login' ? 'Ingresar a DBTcoaching' : 'Crear cuenta educativa'}
+                    </button>
+                    <p className="text-center font-label text-label-sm text-light-on-surface-variant">
+                      {window.__App.DEMO_MODE
+                        ? 'Modo demo local · pega tu llave de Supabase para respaldar en la nube.'
+                        : 'Conectado a Supabase · Tus datos se respaldan en la nube.'}
+                    </p>
+                  </form>
+                </>
+              ) : (
+                <form onSubmit={doRecover} className="flex flex-col gap-gutter-md">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-headline text-title-lg">Recuperar contraseña</h2>
+                    <button type="button" onClick={() => setRecover(false)} className="no-tap text-light-primary font-label text-label-md">Volver</button>
+                  </div>
+                  <input type="email" required value={email} onChange={(e)=>setEmail(e.target.value)} placeholder="Correo electrónico" className="w-full rounded-md border border-light-outline-variant px-gutter-md py-gutter-md" />
+                  {error && <div className="rounded-md bg-light-error-container/60 text-light-on-error-container font-label text-label-md px-gutter-md py-gutter-sm">{error}</div>}
+                  {info && <div className="rounded-md bg-light-secondary-container/60 text-light-on-secondary-container font-label text-label-md px-gutter-md py-gutter-sm">{info}</div>}
+                  <button type="submit" className="w-full py-gutter-md rounded-md bg-light-primary text-light-on-primary font-label text-label-lg">Enviar enlace</button>
+                </form>
+              )}
             </section>
           </main>
           <footer className="text-center font-label text-label-md text-light-on-surface-variant">🩺 DBTcoaching es educativo. No sustituye el criterio de tu médico.</footer>
@@ -1607,23 +1592,19 @@
       const [tab, setTab] = useState('comida');
       const [unidad, setUnidad] = useState(perfil?.unidad_cho || 'intercambios');
 
-      // Fecha y hora editable (por defecto actuales, pero editables para registrar eventos anteriores)
       const [eventDate, setEventDate] = useState(() => toLocalDateInput(new Date()));
       const [eventTime, setEventTime] = useState(() => toLocalTimeInput(new Date()));
       const [userEditedTime, setUserEditedTime] = useState(false);
 
-      // Entradas de comida y glucemia (CHO = 0 indica registro sin comida)
       const [comida, setComida] = useState('');
       const [glucosa, setGlucosa] = useState('');
       const [objetivo, setObjetivo] = useState(String(perfil?.objetivo_glucosa ?? 100));
 
-      // Administración real confirmada (no confundir sugerida con administrada)
       const [confirmAdministered, setConfirmAdministered] = useState(true);
       const [insulinType, setInsulinType] = useState('ultrarrapida');
       const [doseAdministeredInput, setDoseAdministeredInput] = useState('');
       const [doseTouched, setDoseTouched] = useState(false);
 
-      // Factores contextuales y notas adicionales
       const [factores, setFactores] = useState([]);
       const [otroFactor, setOtroFactor] = useState('');
       const [notas, setNotas] = useState('');
@@ -1631,7 +1612,6 @@
       const [showPhotoModal, setShowPhotoModal] = useState(false);
       const [saving, setSaving] = useState(false);
 
-      // Rescate hipo
       const [hGlucosa, setHGlucosa] = useState('64');
       const [hObjetivo, setHObjetivo] = useState('110');
       const [hIob, setHIob] = useState(false);
@@ -1646,7 +1626,6 @@
 
       const franja = useMemo(() => findFranja(franjas, effectiveTime), [franjas, effectiveTime]);
 
-      // IOB calculada específicamente en el timestamp del evento seleccionado (injectionTimestamp)
       const iobAtEventState = useMemo(() => {
         const refMs = Date.parse(injectionIso);
         const priorInjections = (records || [])
@@ -1695,7 +1674,6 @@
         };
       }, [franja, comida, unidad, glucosa, objetivo, iobAtEvent]);
 
-      // Dosis confirmada como realmente administrada
       const confirmedUnits = useMemo(() => {
         if (!confirmAdministered) return 0;
         if (doseTouched) {
@@ -1759,7 +1737,6 @@
             estado: 'pendiente'
           });
 
-          // Limpiar formulario tras guardar
           setComida('');
           setGlucosa('');
           setDoseAdministeredInput('');
@@ -1809,7 +1786,6 @@
 
           {tab === 'comida' && (
             <section className="flex flex-col gap-gutter-md fade-up">
-              {/* Bloque de Fecha, Hora Real y Datos */}
               <div className="rounded-lg bg-white border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
                 <div className="grid grid-cols-2 gap-gutter-md">
                   <label className="flex flex-col gap-gutter-xs">
@@ -1864,7 +1840,6 @@
                   <Icon name="photo_camera" /><span>Calcular CHO y macros desde foto (IA)</span>
                 </button>
 
-                {/* Factores a considerar y Notas adicionales */}
                 <ContextualFactorsSelector
                   factores={factores}
                   otroFactor={otroFactor}
@@ -1875,7 +1850,6 @@
                 />
               </div>
 
-              {/* Tarjeta de Cálculo Educativo + Módulo de Corrección e IOB */}
               <article className="rounded-lg bg-light-primary text-light-on-primary p-gutter-xl flex flex-col gap-gutter-md">
                 <div className="flex items-start justify-between gap-gutter-sm">
                   <div>
@@ -1891,7 +1865,6 @@
                   </div>
                 </div>
 
-                {/* Desglose diferenciado: Comida vs Corrección teórica vs IOB */}
                 <div className="grid grid-cols-3 gap-gutter-sm pt-gutter-md border-t border-white/20 text-center">
                   <div>
                     <p className="font-label text-label-sm flex justify-center"><TermButton termKey="ratio_comida" label="Comida" lightText /></p>
@@ -1907,7 +1880,6 @@
                   </div>
                 </div>
 
-                {/* Advertencia diferenciada de superposición e IOB en corrección */}
                 {calc.correctionEval.hasActiveIOB && (
                   <div className="rounded-md bg-warning-container text-on-warning-container p-gutter-md flex flex-col gap-gutter-xs">
                     <div className="flex items-center justify-between gap-gutter-xs">
@@ -1925,7 +1897,6 @@
                   </div>
                 )}
 
-                {/* Confirmación explícita de dosis realmente administrada */}
                 <div className="rounded-md bg-light-primary-container p-gutter-md flex flex-col gap-gutter-sm">
                   <label className="flex items-center justify-between gap-gutter-sm cursor-pointer">
                     <span className="flex items-center gap-gutter-sm font-label text-label-md text-white">
@@ -2005,7 +1976,7 @@
     window.Calculadora = Calculadora;
   </script>
 
-  <!-- ====================== MÓDULO 5: IOB, BITÁCORA (SIN "+ COMIDA PASADA"), FRANJAS, MAPA Y APP ====================== -->
+  <!-- ====================== MÓDULO 5: IOB, BITÁCORA, FRANJAS, MAPA Y APP ====================== -->
   <script type="text/jsx">
     const { useState, useEffect, useCallback, useMemo, useRef } = React;
     const {
@@ -2097,7 +2068,6 @@
             </div>
           </article>
 
-          {/* Inyecciones activas con botón de lápiz funcional */}
           <section className="flex flex-col gap-gutter-sm">
             <h2 className="font-headline text-title-lg">Inyecciones activas ({activeDetails.length})</h2>
             {activeDetails.length === 0 ? (
@@ -2181,7 +2151,6 @@
       );
     };
 
-    /* ---------- Bitácora Unificada (SIN "+ Comida pasada", con historial y edición) ---------- */
     const Bitacora = ({ records, nowMs, onEditRecord, onOpenCheck4h, onDeleteRecord }) => {
       return (
         <div className="px-page-margin pt-gutter-xl pb-gutter-md flex flex-col gap-gutter-md">
@@ -2201,7 +2170,6 @@
           {records.map((rec) => {
             const cat = CATEGORY_META[rec.category] || CATEGORY_META.comida_insulina;
             const insAdm = Number(rec.insulina_administrada) || 0;
-            // IOB actual de este registro específico
             const currentSingle = insAdm > 0
               ? window.IOBEngine.calculateSingleInjectionIOB({ ...rec, dose: insAdm }, nowMs)
               : null;
@@ -2240,7 +2208,6 @@
                   </div>
                 </div>
 
-                {/* Diferenciación explícita: IOB histórica en ese momento vs IOB actual */}
                 <div className="flex flex-wrap gap-2 text-label-sm font-mono bg-light-surface-container-low px-gutter-md py-gutter-xs rounded-md">
                   <span>IOB en ese momento: <strong>{fmt(rec.historicalIOB ?? 0, 2)} U</strong></span>
                   {insAdm > 0 && <span>· IOB actual de esta dosis: <strong className="text-light-primary">{fmt(currentRecIOB, 2)} U</strong></span>}
@@ -2249,7 +2216,6 @@
                 <FactorBadges factores={rec.factores} otroFactor={rec.otroFactor} />
                 {rec.notas && <p className="font-body text-label-md text-light-on-surface-variant italic">“{rec.notas}”</p>}
 
-                {/* Estado y seguimiento de glucemia a las 4h */}
                 {rec.glucosa_final == null ? (
                   <div className="flex justify-between items-center pt-2 border-t border-light-outline-variant/60">
                     <span className="px-2.5 py-0.5 rounded-full bg-light-surface-container font-label text-label-sm text-light-on-surface-variant">
@@ -2290,7 +2256,6 @@
       );
     };
 
-    /* ---------- Franjas Horarias + Configuración de Recordatorio 4h ---------- */
     const Franjas = ({ perfil, franjas, onSaveFranja, onToggleReminders4h }) => {
       const [editing, setEditing] = useState({});
       const [draft, setDraft] = useState({});
@@ -2313,7 +2278,6 @@
             <p className="font-body text-body-md text-light-on-surface-variant">Toca cualquier término subrayado para ver su definición.</p>
           </div>
 
-          {/* Configuración: Recordatorio de glucemia a las 4 horas */}
           <section className="rounded-lg bg-white border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-xs">
             <div className="flex items-center justify-between gap-gutter-sm">
               <div className="flex items-center gap-gutter-sm">
@@ -2368,7 +2332,6 @@
       );
     };
 
-    /* ---------- Mapa de Sensibilidad ---------- */
     const Mapa = ({ franjas, records }) => {
       const stats = useMemo(() => franjas.map((f) => {
         const evaluados = records.filter((b) => b.franja_id === f.id && b.ratio_real != null && b.glucosa_final != null);
@@ -2433,7 +2396,6 @@
       );
     };
 
-    /* ---------- AppShell: Sincronización Central + Recordatorios 4h ---------- */
     const AppShell = ({ session }) => {
       const [tab, setTab] = useState('calculadora');
       const [perfil, setPerfil] = useState(null);
@@ -2467,12 +2429,13 @@
         try {
           const [p, f, recs] = await Promise.all([DB.getPerfil(uid), DB.getFranjas(uid), DB.getRecords(uid)]);
           setPerfil(p); setFranjas(f); setRecords(recs); setNowMs(Date.now());
+        } catch (err) {
+          showToast('Error al sincronizar con Supabase: ' + (err.message || ''), 'error');
         } finally { setLoading(false); }
-      }, [uid]);
+      }, [uid, showToast]);
 
       useEffect(() => { loadAll(); }, [loadAll]);
 
-      // Programación de notificaciones locales a las 4h desde injectionTimestamp (sin disparar atrasadas)
       useEffect(() => {
         timersRef.current.forEach((tid) => clearTimeout(tid));
         timersRef.current.clear();
@@ -2488,7 +2451,6 @@
           if (!Number.isFinite(targetMs)) return;
           const delayMs = targetMs - now;
 
-          // Si ya pasó la hora del recordatorio al registrar, no disparar notificación atrasada automáticamente
           if (delayMs <= 0) {
             DB.markNotified(rec.id);
             return;
@@ -2531,7 +2493,6 @@
         showToast(enabled ? 'Recordatorio de glucemia a las 4 horas activado' : 'Recordatorio desactivado');
       };
 
-      // Solo las dosis confirmadas (> 0 U) alimentan el motor de IOB
       const administeredInjections = useMemo(() =>
         records
           .filter((r) => (Number(r.insulina_administrada) || 0) > 0)
@@ -2563,13 +2524,12 @@
         showToast('Registro eliminado');
       };
 
-      if (loading) return <div className="min-h-screen flex items-center justify-center">Cargando DBTcoaching…</div>;
+      if (loading) return <div className="min-h-screen flex items-center justify-center">Sincronizando con Supabase…</div>;
 
       return (
         <div className="min-h-screen max-w-md mx-auto flex flex-col pb-24">
           <InstallBanner demoMode={window.__App.DEMO_MODE} onLogout={async () => { await DB.signOut(); location.reload(); }} user={session?.user} />
 
-          {/* Aviso interactivo cuando vence un recordatorio de 4 horas */}
           {dueReminderRecord && (
             <div className="mx-page-margin mt-gutter-sm rounded-lg bg-light-secondary text-white p-gutter-md flex flex-col gap-gutter-sm shadow-md fade-up">
               <p className="font-body text-label-md">
